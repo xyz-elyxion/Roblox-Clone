@@ -261,6 +261,11 @@ namespace PacketProtocol {
                   "a full world snapshot has to fit in one frame");
     static_assert(MAX_WORLD_UPDATES * sizeof(PartUpdate) <= MAX_PAYLOAD_SIZE,
                   "a full world update has to fit in one frame");
+    // The score is two ints with nothing between them. A compiler that padded the
+    // packed struct differently on one side would leave the other reading a score
+    // out of the next field, so the size is a compile-time promise instead.
+    static_assert(sizeof(PacketPlayerScore) == 2 * sizeof(int),
+                  "the score packet is exactly the pair of ints both sides send");
 
     enum class ParseStatus {
         Complete,

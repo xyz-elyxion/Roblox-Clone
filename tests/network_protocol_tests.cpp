@@ -145,6 +145,13 @@ int main() {
     assert(!PacketProtocol::validatePayload(PacketType::WORLD_ENVIRONMENT, environmentPacket.data(),
                                             static_cast<uint32_t>(sizeof(PacketWorldEnvironment) - 1)));
 
+    // The handshake refuses a client and a server built from different sources,
+    // and the revision is what tells them apart. Pinning it here means a packet
+    // change cannot ship without someone deciding that the two sides must be
+    // rebuilt together - the layout signature moves on its own, the revision does
+    // not.
+    assert(PacketProtocol::kProtocolRevision == 12);
+
     // The one number a world keeps per player: the server sends the new value
     // whole, so a lost packet is corrected by the next one rather than leaving a
     // scoreboard a point behind for the rest of the match.

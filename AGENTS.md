@@ -197,3 +197,25 @@ server and the tests can share it.
   data folder the programs read (such as `textures/`), or a file that must ship.
 - Re-read the README paragraph your change makes wrong. Documentation is part of the
   change here: the project's answer to "how does this work" is the README, not the code.
+
+### Checking the Windows sources without Windows
+
+Everything here type-checks on another platform with a mingw-w64 cross compiler, which is the
+only way to catch a break in `Client.cpp`, `Server.cpp`, `WebApp.cpp`, `ServerAuth.cpp` or the
+mixer before CI does. Zig carries a mingw-w64 sysroot and needs nothing installed:
+
+```
+zig c++ -target x86_64-windows-gnu -std=c++17 -c -o /tmp/out.o \
+  -DLINEARMATH_ENABLE_EXPERIMENTAL -include chrono -include cstdint \
+  -include include/Environment.h \
+  -Iinclude -I. -Ilinearmath -Ilinearphysics/include -Ilinearstb -Ilinearui \
+  -Ilinearui/backends -Ilineargizmo -Ilineargizmo/src -Ilineargl/include \
+  -Ilinearwin/include -Ilinearwin/include/LINEARWIN -Ilineartextedit src/Client.cpp
+```
+
+`-include include/Environment.h` is the command-line form of the `/FI` option the build lists
+pass, and forcing `<chrono>` and `<cstdint>` in is what the `linearphysics` target does PUBLIC
+for the headers it does not include itself. A file that compiles this way is type-checked, not
+verified: none of it has run, and the compiler is GCC with mingw headers rather than MSVC. It
+is still the difference between knowing the Win32, winsock and SChannel calls parse and hoping
+they do.

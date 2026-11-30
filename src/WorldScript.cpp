@@ -137,10 +137,9 @@ struct WorldRuntimeState : public std::enable_shared_from_this<WorldRuntimeState
     std::function<void(const linearmath::vec3&, float)> environmentHandler;
     std::function<void(const std::string&, int)> scoreHandler;
 
-    // The players the last tick saw. PlayerAdded and PlayerRemoving are the
-    // difference between two of these, which is why a host only has to keep
-    // supplying the list it already has and the events still land on the tick
-    // the list changed - the server does not have to remember to call in.
+    // The players this script has been told about. It is what makes a join the
+    // host reports twice one join, and a leave for someone no join reported not a
+    // removal at all.
     std::set<std::string> knownPlayers;
 
     // The one number the world keeps per player, held here as well as on the host
@@ -171,7 +170,8 @@ struct WorldRuntimeState : public std::enable_shared_from_this<WorldRuntimeState
     std::shared_ptr<Signal> touchedFor(int index);
     void movePart(int index, const linearmath::vec3& position, bool stopMotion);
     void refreshBody(Part& part);
-    void refreshPlayers();
+    void playerJoined(const ScriptPlayer& player);
+    void playerLeft(const std::string& name);
     void updateTouches();
 };
 
@@ -222,27 +222,28 @@ std::vector<ScriptPlayer> WorldRuntimeState::players() const {
     return playerSource();
 }
 
-void WorldRuntimeState::refreshPlayers() {
-    if (!playerSource) return;
-    const std::vector<ScriptPlayer> current = players();
-    std::set<std::string> next;
-    for (const ScriptPlayer& player : current) {
-        next.insert(player.name);
-        scores[player.name] = player.score;
-    }
+// A join, reported by the host at the moment it accepted the player. The score
+// the host already holds comes with it, so a script that meets a player in the
+// middle of a match reads the number the scoreboard is showing and not a zero.
+void WorldRuntimeState::playerJoined(const ScriptPlayer& player) {
+    if (!running || interpreter == nullptr || player.name.empty()) return;
+    // A reconnect, or a host that reports the same join twice, is one join: the
+    // handlers have already met this player, and the score this world holds for
+    // them is the one a script wrote, not the one the host started them with.
+    if (!knownPlayers.insert(player.name).second) return;
+    scores[player.name] = player.score;
+    playerAddedSignal->fire(*interpreter, {playerValue(player.name)});
+}
 
-    // The first tick after the script starts is the script's "who is already
-    // here": PlayerAdded fires for the players in the game when it ran, which is
-    // what a round loop needs to count them without polling for the change.
-    for (const ScriptPlayer& player : current) {
-        if (knownPlayers.count(player.name) != 0) continue;
-        playerAddedSignal->fire(*interpreter, {playerValue(player.name)});
-    }
-    for (const std::string& name : knownPlayers) {
-        if (next.count(name) != 0) continue;
-        playerRemovingSignal->fire(*interpreter, {playerValue(name)});
-    }
-    knownPlayers.swap(next);
+// A leave, reported at the moment the host dropped the player. The name leaves the
+// list before the handlers run, so Players.PlayerCount inside a handler already
+// answers without them; the score stays behind, because the player handed over is
+// a name and a number rather than a handle into the host's list and has to keep
+// answering after the leave.
+void WorldRuntimeState::playerLeft(const std::string& name) {
+    if (!running || interpreter == nullptr || name.empty()) return;
+    if (knownPlayers.erase(name) == 0) return;
+    playerRemovingSignal->fire(*interpreter, {playerValue(name)});
 }
 
 const Value* WorldRuntimeState::service(const std::string& name) const {
@@ -961,6 +962,10 @@ void WorldRuntime::setPlayerSource(std::function<std::vector<ScriptPlayer>()> so
     state_->playerSource = std::move(source);
 }
 
+void WorldRuntime::playerJoined(const ScriptPlayer& player) { state_->playerJoined(player); }
+
+void WorldRuntime::playerLeft(const std::string& name) { state_->playerLeft(name); }
+
 void WorldRuntime::setTeleportHandler(
     std::function<void(const std::string&, const linearmath::vec3&)> handler) {
     state_->teleportHandler = std::move(handler);
@@ -999,12 +1004,22 @@ bool WorldRuntime::runScript(const std::string& source, const std::string& chunk
         return false;
     }
     state_->running = true;
+
+    // A script that starts in a session where people are already playing has to
+    // meet them, and the run is the only moment that can happen: each player here
+    // is reported through the same call a later join uses, so there is one path
+    // that fires PlayerAdded and one order for it to arrive in. A player this
+    // runtime has already announced is only refreshed, which is what keeps a
+    // second runScript - a snippet from a console, a reload - from announcing the
+    // lobby all over again.
+    for (const ScriptPlayer& player : state_->players()) {
+        state_->playerJoined(player);
+    }
     return true;
 }
 
 void WorldRuntime::heartbeat(float deltaTime) {
     if (!state_->running) return;
-    state_->refreshPlayers();
     state_->heartbeatSignal->fire(*state_->interpreter,
                                   {Value::numberValue(static_cast<double>(deltaTime))});
     state_->updateTouches();

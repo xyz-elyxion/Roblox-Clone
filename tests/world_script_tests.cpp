@@ -9,10 +9,14 @@
 #include "WorldScript.h"
 #include "WorldServices.h"
 
+#include "PlayerScores.h"
+
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <deque>
+#include <map>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -270,46 +274,61 @@ void testSounds() {
 }
 
 // The two events a round loop is built from, and the number the world keeps for a
-// player. Both are driven by the list the host supplies, so a host that already
-// knows its players does not have to report the moments separately.
+// player.
+//
+// The events are fired by the moments the host reports - a player is in, a player
+// is gone - and nothing here calls heartbeat, which is the point: a round script
+// that connects to both never has to tick to notice that somebody arrived. The
+// score is proved the whole way across: the script writes it, the host's handler
+// receives it, the frame the server writes carries it, and the client's own read
+// puts it in the map its player list draws from.
 void testPlayers() {
     Harness harness;
     harness.playerSnapshot.push_back(
-        linear::worldscript::ScriptPlayer{"Ana", linearmath::vec3(0.0f), 0});
+        linear::worldscript::ScriptPlayer{"Ana", linearmath::vec3(0.0f), 3});
 
     checkRuns(harness,
               "added = \"\"\n"
               "removed = \"\"\n"
               "lastPlayer = nil\n"
+              "lastRemoved = nil\n"
+              "addedScore = -1\n"
+              "removedScore = -1\n"
+              "countAtLeave = -1\n"
               "Players.PlayerAdded:Connect(function(player)\n"
               "    added = added .. player.Name .. \",\"\n"
+              "    addedScore = player.Score\n"
               "    lastPlayer = player\n"
               "end)\n"
               "Players.PlayerRemoving:Connect(function(player)\n"
               "    removed = removed .. player.Name .. \",\"\n"
+              "    removedScore = player.Score\n"
+              "    countAtLeave = Players.PlayerCount\n"
+              "    lastRemoved = player\n"
               "end)",
               "a script connects to the two player events");
 
-    // The players who were in the game when the script started are the first
-    // PlayerAdded: that is what makes the events enough to count a match without
-    // asking every tick whether the list changed.
-    harness.runtime.heartbeat(0.016f);
+    // The players who were in the game when the script started are its first
+    // PlayerAdded, and the run itself is what reports them: no tick has happened.
     checkRuns(harness, "if added ~= \"Ana,\" then error(added) end",
-              "PlayerAdded fires for a player already in the game");
+              "PlayerAdded fires for a player already in the game, without a tick");
+    checkRuns(harness, "if addedScore ~= 3 then error(\"score\") end",
+              "the handler reads the score the host already holds");
     checkRuns(harness, "if removed ~= \"\" then error(removed) end", "nothing has left yet");
 
+    // A join fires on the call, in the same frame the host accepted the player.
     harness.playerSnapshot.push_back(
-        linear::worldscript::ScriptPlayer{"Bo", linearmath::vec3(0.0f), 0});
-    harness.runtime.heartbeat(0.016f);
+        linear::worldscript::ScriptPlayer{"Bo", linearmath::vec3(1.0f, 0.0f, 0.0f), 0});
+    harness.runtime.playerJoined(harness.playerSnapshot.back());
     checkRuns(harness, "if added ~= \"Ana,Bo,\" then error(added) end",
-              "a join reports the player who joined and not the one who was there");
+              "a join fires PlayerAdded on the call itself, not on a later tick");
+    checkRuns(harness, "if Players.PlayerCount ~= 2 then error(\"count\") end",
+              "the count follows the players the host reports");
 
-    harness.playerSnapshot.erase(harness.playerSnapshot.begin());
-    harness.runtime.heartbeat(0.016f);
-    checkRuns(harness, "if removed ~= \"Ana,\" then error(removed) end",
-              "a leave reports the player who left");
-    checkRuns(harness, "if Players.PlayerCount ~= 1 then error(\"count\") end",
-              "the count follows the list");
+    // The same join twice is a reconnect, not two joins.
+    harness.runtime.playerJoined(harness.playerSnapshot.back());
+    checkRuns(harness, "if added ~= \"Ana,Bo,\" then error(added) end",
+              "reporting the same join twice fires the handler once");
 
     // The score is written by the script and owned by the host, the same way
     // damage and teleports are: the script says what, the host decides whether
@@ -320,15 +339,85 @@ void testPlayers() {
     check(harness.lastScore == 7, "the value the script wrote is the value the host got");
     checkRuns(harness, "if lastPlayer.Score ~= 7 then error(\"score did not stay\") end",
               "a player reads back the score it was given");
-
-    // A score the host already holds - a join in the middle of a match - is what
-    // the script reads, so the HUD and the script cannot disagree.
-    harness.playerSnapshot.back().score = 4;
-    harness.runtime.heartbeat(0.016f);
-    checkRuns(harness, "if lastPlayer.Score ~= 4 then error(\"host score did not arrive\") end",
-              "a score the host holds is what the script reads");
-
     checkRefused(harness, "lastPlayer.Score = \"high\"", "a score has to be a number", "");
+    // A refused chunk stops the script, the same as a refused world script does;
+    // the world is running again before anything else is reported to it.
+    checkRuns(harness, "resumed = true", "the script runs again after a refused chunk");
+
+    // From here the value is the wire: the frame the server writes, read the way
+    // the client reads it and kept in the map the player list draws from.
+    std::map<int, int> hud;
+    const std::vector<char> frame = linear::net::buildPlayerScorePacket(41, harness.lastScore);
+    check(frame.size() == sizeof(PacketHeader) + sizeof(PacketPlayerScore),
+          "a score frame is one header and one pair of ints");
+    PacketHeader header;
+    std::memcpy(&header, frame.data(), sizeof(header));
+    check(header.type == PacketType::PLAYER_SCORE, "the frame says it is a score packet");
+    check(header.size == sizeof(PacketPlayerScore),
+          "the frame carries exactly the pair of ints the header promises");
+    check(linear::net::applyPlayerScore(frame.data() + sizeof(PacketHeader), header.size, hud),
+          "the client applies the frame the server wrote");
+    check(hud.size() == 1, "the client remembers one score, for one player");
+    // The same call the player list makes, so this is the number the HUD would
+    // draw and not a number kept somewhere beside it.
+    check(linear::net::scoreOf(hud, 41) == 7,
+          "the value the server sent is the value the player list would draw");
+    check(linear::net::scoreOf(hud, 99) == 0,
+          "a player the client has not been told about draws a zero");
+    check(!linear::net::applyPlayerScore(frame.data() + sizeof(PacketHeader),
+                                         sizeof(PacketPlayerScore) - 1, hud),
+          "a frame too short to hold a score is refused rather than read past its end");
+    check(hud[41] == 7, "a refused frame leaves the score it had alone");
+
+    // The leave fires on its call, and the player it hands over is still readable
+    // inside the handler - it is a name and a number, not a handle into the host's
+    // list, which has already dropped them.
+    harness.playerSnapshot.pop_back();
+    harness.runtime.playerLeft("Bo");
+    checkRuns(harness, "if removed ~= \"Bo,\" then error(removed) end",
+              "a leave fires PlayerRemoving on the call itself");
+    checkRuns(harness, "if removedScore ~= 7 then error(\"score\") end",
+              "the player handed over still answers with the score it had");
+    checkRuns(harness, "if countAtLeave ~= 1 then error(\"count at leave\") end",
+              "the count inside the handler has already dropped the player");
+    checkRuns(harness, "if lastRemoved == nil or lastRemoved.Name ~= \"Bo\" then error(\"name\") end",
+              "the player is the one who left");
+    // A player kept past the handler cannot dangle, because nothing in it points
+    // into the host's list.
+    checkRuns(harness, "if lastRemoved.Score ~= 7 then error(\"kept handle\") end",
+              "a player kept after the leave still reads its score");
+
+    // A leave nobody joined is not a removal.
+    harness.runtime.playerLeft("Nobody");
+    checkRuns(harness, "if removed ~= \"Bo,\" then error(removed) end",
+              "a leave for a player no join reported fires nothing");
+
+    // One handler that throws reports its error and the next one still runs: a
+    // broken listener cannot wedge the join path.
+    Harness faulty;
+    // The error this handler raises is the point of the case, so it is caught by
+    // the runtime and not printed to the test's own output.
+    int reported = 0;
+    faulty.interpreter.setPrintHandler([&reported](const std::string&, bool isError) {
+        if (isError) ++reported;
+    });
+    checkRuns(faulty,
+              "seen = 0\n"
+              "Players.PlayerAdded:Connect(function(player)\n"
+              "    error(\"this handler is broken\")\n"
+              "end)\n"
+              "Players.PlayerAdded:Connect(function(player)\n"
+              "    seen = seen + 1\n"
+              "    kept = player\n"
+              "end)",
+              "a second handler is connected beside a broken one");
+    faulty.runtime.playerJoined(
+        linear::worldscript::ScriptPlayer{"Cy", linearmath::vec3(0.0f), 0});
+    checkRuns(faulty, "if seen ~= 1 then error(\"the second handler did not run\") end",
+              "a handler that errors does not skip the handlers after it");
+    checkRuns(faulty, "if kept.Name ~= \"Cy\" then error(\"no player\") end",
+              "the handler after the failing one still got the player");
+    check(reported == 1, "the error the failing handler raised was reported once");
 }
 
 void testPlaceholders() {

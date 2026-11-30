@@ -11,6 +11,7 @@
 #include "Auth.h"
 #include "ClientMenu.h"
 #include "LogoMark.h"
+#include "PlayerScores.h"
 #include "UiScale.h"
 #include "UiTheme.h"
 #include "WebJson.h"
@@ -1146,8 +1147,7 @@ void renderPlayerList(float uiScale) {
         // shift the column, and as a rail under the name, measured against the
         // best score here, which is what a scoreboard is actually for.
         const auto scoreOf = [](int playerId) {
-            const auto found = playerScores.find(playerId);
-            return found == playerScores.end() ? 0 : found->second;
+            return linear::net::scoreOf(playerScores, playerId);
         };
         int best = 0;
         for (const auto& player : playerList) {

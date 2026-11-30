@@ -1372,8 +1372,8 @@ end)
 | `part.Touched:Connect(function(hit) ... end)` | Touch events |
 | `RunService.Heartbeat:Connect(function(dt) ... end)` | Per-tick logic |
 | `Players:GetPlayers()`, `Players.PlayerCount` | The players in the game |
-| `Players.PlayerAdded:Connect(function(player) ... end)` | A player is in the game: one who was already there when the script started, or one who joined since the last tick |
-| `Players.PlayerRemoving:Connect(function(player) ... end)` | A player left; the player handed over still answers with the name and the score it had |
+| `Players.PlayerAdded:Connect(function(player) ... end)` | A player joined, at the moment the server accepted the join; also fired once per player for whoever was already in the game when the script started |
+| `Players.PlayerRemoving:Connect(function(player) ... end)` | A player left, at the moment the server dropped them; the player handed over still answers with the name and the score it had |
 | `player.Name`, `player:Teleport(vector)`, `player:TakeDamage(amount)` | Player access; damage is applied by the server and answered with a death and respawn |
 | `player.Score` | The one number the world keeps for a player: a script writes it, the server stores it, and every client draws it in its player list |
 | `workspace:PlaySound(name[, position[, volume]])` | Plays `sounds/<name>.wav` at a place in the world when a position is given |
@@ -1382,14 +1382,20 @@ end)
 | `SoundService:Play(name[, position[, volume]])` | The same call as `workspace:PlaySound`, under the name the service tree gives it |
 | `Vector3.new(x, y, z)` | A vector |
 
-A round-based game is built from those two events rather than from polling. The list the server
-already holds is compared tick to tick, so `PlayerAdded` fires for the players who were in the game
-when the script ran - which is what lets a lobby count them - and for every join after that, once
-each; `PlayerRemoving` fires for a leave, and the player it hands over still reads back its name and
-its score.
+A round-based game is built from those two events rather than from polling. The server reports the
+two moments it already knows - it accepted a join, it dropped a player - and the event fires inside
+that call, on the tick it happened, so a round loop never has to compare the player list on
+`Heartbeat` to notice somebody arrived. A script that starts in a session where people are already
+playing gets one `PlayerAdded` per player for them, through the same call, which is what lets a
+lobby count who is there without ticking. The same join reported twice is one join, and
+`PlayerRemoving` hands over a player still answering with its name and the score it had: that
+player is a name and a number, not a handle into the server's list, so it cannot dangle when the
+list drops it.
 
 `player.Score` is the one number the world keeps for a player. A script writes it, the server stores
-it and sends the new value to every client, and the player list draws it twice: right-aligned as a
+it and sends the new value to every client in a `PLAYER_SCORE` frame written and read through one
+header (`include/PlayerScores.h`), so the server's idea of the number and the player list's cannot
+drift apart. The player list draws it twice: right-aligned as a
 number, so a score that grows from 9 to 10 does not shift the column, and as a rail under the
 player's name measured against the best score in the session, because a column of numbers has to be
 read to say who is ahead and a length does not. A scoreboard is a script, with no HUD code. It is a

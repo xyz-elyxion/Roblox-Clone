@@ -44,6 +44,15 @@ public:
     // Supplies the connected players. The server wires these callbacks so Touched
     // can report players and scripts can teleport them.
     void setPlayerSource(std::function<std::vector<ScriptPlayer>()> source);
+
+    // The two moments the host already knows, reported as they happen: a player is
+    // in the game, or has gone. Players.PlayerAdded and Players.PlayerRemoving fire
+    // inside these calls, so a round script hears about a join on the frame it
+    // happened and never has to compare lists on Heartbeat to notice one. The same
+    // join reported twice is one join, and a leave for a player no join reported
+    // fires nothing.
+    void playerJoined(const ScriptPlayer& player);
+    void playerLeft(const std::string& name);
     void setTeleportHandler(
         std::function<void(const std::string& name, const linearmath::vec3& position)> handler);
 
@@ -71,8 +80,9 @@ public:
     // always wins.
     void setScoreHandler(std::function<void(const std::string& name, int score)> handler);
 
-    // Fires RunService.Heartbeat, reports the players who joined or left since the
-    // last tick, and checks parts for new Touched pairs.
+    // Fires RunService.Heartbeat and checks parts for new Touched pairs. The player
+    // events do not come from here: they fire from playerJoined and playerLeft, on
+    // the tick the host reported them.
     void heartbeat(float deltaTime);
 
     bool isRunning() const;

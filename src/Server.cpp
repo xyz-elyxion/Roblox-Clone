@@ -19,6 +19,7 @@
 #include "PhysicsWorld.h"
 #include "WorldLoader.h"
 #include "ServerAuth.h"
+#include "PlayerScores.h"
 #include "WorldScript.h"
 #include "UdpTransport.h"
 #include "HealthState.h"
@@ -657,10 +658,8 @@ void sendPlayerList(ConnectedPlayer& player) {
 void sendScores(ConnectedPlayer& player) {
     for (auto& entry : players) {
         if (!entry.second.active) continue;
-        PacketPlayerScore packet;
-        packet.playerId = entry.first;
-        packet.score = entry.second.score;
-        if (!sendToPlayer(player, PacketProtocol::buildStructPacket(PacketType::PLAYER_SCORE, packet),
+        if (!sendToPlayer(player,
+                          linear::net::buildPlayerScorePacket(entry.first, entry.second.score),
                           true)) {
             return;
         }
@@ -1297,12 +1296,8 @@ static int runServer(int argc, char** argv) {
                     if (scriptPlayerName(player, entry.first) != name) continue;
                     if (player.score == score) return;
                     player.score = score;
-                    PacketPlayerScore packet;
-                    packet.playerId = entry.first;
-                    packet.score = score;
-                    broadcastPacket(
-                        PacketProtocol::buildStructPacket(PacketType::PLAYER_SCORE, packet), -1,
-                        true);
+                    broadcastPacket(linear::net::buildPlayerScorePacket(entry.first, score), -1,
+                                    true);
                     return;
                 }
             });
@@ -1782,6 +1777,23 @@ static int runServer(int argc, char** argv) {
                         player.movement.teleport(player.spawnPosition, nowMs);
                         player.replay.reset();
 
+                        // The exact join moment: the login was checked, the bans and
+                        // the block check were answered, and the spawn is decided, so
+                        // a script now hears about the player with everything it might
+                        // ask for - and hears it before the welcome goes out, so a
+                                                // handler's first PlayerAdded is never behind the join. The
+                        // line it prints is what makes the order visible in a log:
+                        // join, then the script's event, then the packets.
+                        if (gameScriptRuntime) {
+                            linear::worldscript::ScriptPlayer joined;
+                            joined.name = scriptPlayerName(player, id);
+                            joined.position = player.state.position;
+                            joined.score = player.score;
+                            std::cout << "[script] PlayerAdded fired for " << joined.name
+                                      << " (player " << id << ")" << std::endl;
+                            gameScriptRuntime->playerJoined(joined);
+                        }
+
                         PacketWelcome welcome = {
                             id, PacketProtocol::kProtocolRevision,
                             PacketProtocol::packetLayoutSignature() };
@@ -2070,6 +2082,16 @@ static int runServer(int argc, char** argv) {
                 }
 
                 players[id].active = false;
+                // The leave moment, with the player already out of the list the
+                // other events read: a PlayerRemoving handler sees the count it
+                // should, and the player it is handed carries a name and a score
+                // rather than a handle into a map that is about to drop them.
+                if (gameScriptRuntime) {
+                    const std::string leaving = scriptPlayerName(players[id], id);
+                    std::cout << "[script] PlayerRemoving fired for " << leaving << " (player "
+                              << id << ")" << std::endl;
+                    gameScriptRuntime->playerLeft(leaving);
+                }
                 PacketPlayerLeave leavePkt = { id };
                 broadcastPacket(PacketProtocol::buildStructPacket(PacketType::PLAYER_LEAVE, leavePkt), id, true);
                 broadcastPlayerList();

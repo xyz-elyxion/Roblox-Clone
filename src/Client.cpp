@@ -18,6 +18,7 @@
 #include "SoundBank.h"
 #include "Vehicle.h"
 #include "Obfuscated.h"
+#include "PlayerScores.h"
 #include "WebJson.h"
 #include <linearmath/gtx/euler_angles.hpp>
 #include <cstdint>
@@ -1978,16 +1979,16 @@ int main(int argc, char** argv) {
                             linear::audio::play(*clip, volume, false, pan);
                         }
                         else if (header->type == PacketType::PLAYER_SCORE) {
-                            if (header->size < sizeof(PacketPlayerScore)) {
+                            // The server owns the score; this only remembers what it
+                            // was last told, for the player list. The read is the
+                            // shared one, so a test drives the same code.
+                            if (!linear::net::applyPlayerScore(
+                                    packetBuffer + offset + sizeof(PacketHeader), header->size,
+                                    playerScores)) {
                                 std::cerr << "ERROR: Invalid PLAYER_SCORE packet size" << std::endl;
                                 offset += packetSize;
                                 continue;
                             }
-                            PacketPlayerScore* pkt =
-                                (PacketPlayerScore*)(packetBuffer + offset + sizeof(PacketHeader));
-                            // The server owns the score; this only remembers what
-                            // it was last told, for the player list.
-                            playerScores[pkt->playerId] = pkt->score;
                         }
                         else if (header->type == PacketType::TELEPORT) {
                             if (header->size < sizeof(PacketPlayerState)) {
@@ -2135,13 +2136,13 @@ int main(int argc, char** argv) {
                                     std::vector<int> partsToRemove;
                                     
                                     // Add the folder itself
-                                    if (playerFolderIndex >= 0 && playerFolderIndex < parts.size()) {
+                                    if (playerFolderIndex >= 0 && playerFolderIndex < static_cast<int>(parts.size())) {
                                         // Verify this is actually a Player folder
                                         if (parts[playerFolderIndex].name == "Player" && parts[playerFolderIndex].isFolder) {
                                             partsToRemove.push_back(playerFolderIndex);
                                             
                                             // Find all parts with this folder as parent
-                                            for (int j = 0; j < parts.size(); ++j) {
+                                            for (int j = 0; j < static_cast<int>(parts.size()); ++j) {
                                                 if (parts[j].parentIndex == playerFolderIndex && !parts[j].deleted) {
                                                     partsToRemove.push_back(j);
                                                 }
@@ -2153,7 +2154,7 @@ int main(int argc, char** argv) {
                                     
                                     // Mark parts as deleted instead of removing (prevents index shifts)
                                     for (int idx : partsToRemove) {
-                                        if (idx >= 0 && idx < parts.size()) {
+                                        if (idx >= 0 && idx < static_cast<int>(parts.size())) {
                                             Part& p = parts[idx];
                                             if (p.deleted) continue; // Already deleted
                                             
@@ -2557,7 +2558,7 @@ int main(int argc, char** argv) {
                                     
                                     // Check if this is a player part (don't apply server updates to player parts)
                                     bool isPlayerPart = false;
-                                    if (p.parentIndex >= 0 && p.parentIndex < parts.size()) {
+                                    if (p.parentIndex >= 0 && p.parentIndex < static_cast<int>(parts.size())) {
                                         if (parts[p.parentIndex].name == "Player") {
                                             isPlayerPart = true;
                                         }
@@ -2878,7 +2879,7 @@ int main(int argc, char** argv) {
                     
                     // Check if this is a player part
                     bool isPlayerPart = false;
-                    if (p.parentIndex >= 0 && p.parentIndex < parts.size()) {
+                    if (p.parentIndex >= 0 && p.parentIndex < static_cast<int>(parts.size())) {
                         if (parts[p.parentIndex].name == "Player") {
                             isPlayerPart = true;
                         }
@@ -2905,13 +2906,13 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     
-                    if (index >= 0 && index < parts.size()) {
+                    if (index >= 0 && index < static_cast<int>(parts.size())) {
                         Part& p = parts[index];
                         if (p.deleted) continue; // Skip deleted parts
                         
                         // Only apply to world parts (not player character parts)
                         bool isPlayerPart = false;
-                        if (p.parentIndex >= 0 && p.parentIndex < parts.size()) {
+                        if (p.parentIndex >= 0 && p.parentIndex < static_cast<int>(parts.size())) {
                             if (parts[p.parentIndex].name == "Player") {
                                 isPlayerPart = true;
                             }

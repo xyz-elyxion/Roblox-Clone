@@ -778,9 +778,9 @@ int main() {
             // world has.
             for (const linear::worldscript::Service& service : linear::worldscript::services()) {
                 const bool isWorkspace = std::string(service.name) == "Workspace";
-                const LinearUI::LinearUITreeNodeFlags flags =
-                    isWorkspace ? LinearUI::LinearUITreeNodeFlags_DefaultOpen
-                                : LinearUI::LinearUITreeNodeFlags_None;
+                const LinearUITreeNodeFlags flags =
+                    isWorkspace ? LinearUITreeNodeFlags_DefaultOpen
+                                : LinearUITreeNodeFlags_None;
                 if (LinearUI::CollapsingHeader(service.name, flags)) {
                     LinearUI::Indent();
                     // A part may carry a service's name, and the id stack is what

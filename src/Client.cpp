@@ -1960,9 +1960,9 @@ int main(int argc, char** argv) {
                             float volume = pkt->volume;
                             float pan = 0.0f;
                             if (pkt->spatial != 0 && myCharacter != nullptr) {
-                                const linearmath::vec3 offset =
+                                const linearmath::vec3 toSound =
                                     pkt->position - myCharacter->getPosition();
-                                const float distance = linearmath::length(offset);
+                                const float distance = linearmath::length(toSound);
                                 volume *= linear::audio::attenuation(distance);
                                 // Which ear it is nearer is decided by the view,
                                 // not by the body: the player's ears turn with the
@@ -1971,7 +1971,7 @@ int main(int argc, char** argv) {
                                 // ear itself has no side to be on.
                                 if (distance > 0.001f) {
                                     const linearmath::vec3 direction =
-                                        offset * (1.0f / distance);
+                                        toSound * (1.0f / distance);
                                     pan = std::clamp(linearmath::dot(direction, camera.Right),
                                                      -1.0f, 1.0f);
                                 }

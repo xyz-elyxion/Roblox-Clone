@@ -4,8 +4,10 @@
 
 #include "HttpClient.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -152,6 +154,42 @@ namespace {
     std::string baseUrl(const StubServer& server) {
         return "http://127.0.0.1:" + std::to_string(server.port());
     }
+
+    // A gzip stream around `data`, built from uncompressed deflate blocks so the
+    // test does not stand on the reader it is checking. The trailer's CRC-32 is
+    // left zero because inflateGzip checks the length beside it, not the CRC
+    // (see GitZlib.h); the length is real, because that is checked.
+    std::string gzipStream(const std::string& data) {
+        std::string out;
+        out.push_back('\x1f');
+        out.push_back('\x8b');
+        out.push_back(8);     // deflate
+        out.push_back(0);     // no flags: no name, comment, extra field or header CRC
+        for (int byte = 0; byte < 4; ++byte) out.push_back(0);  // modification time
+        out.push_back(0);     // maximum compression hint
+        out.push_back(0xFF);  // unknown operating system
+
+        std::size_t cursor = 0;
+        do {
+            const std::size_t chunk = std::min<std::size_t>(65535, data.size() - cursor);
+            const bool last = cursor + chunk >= data.size();
+            const unsigned length = static_cast<unsigned>(chunk);
+            out.push_back(static_cast<char>(last ? 1 : 0));
+            out.push_back(static_cast<char>(length & 0xFF));
+            out.push_back(static_cast<char>((length >> 8) & 0xFF));
+            out.push_back(static_cast<char>((~length) & 0xFF));
+            out.push_back(static_cast<char>(((~length) >> 8) & 0xFF));
+            out.append(data, cursor, chunk);
+            cursor += chunk;
+        } while (cursor < data.size());
+
+        for (int byte = 0; byte < 4; ++byte) out.push_back(0);  // CRC-32, not checked
+        const std::uint32_t size = static_cast<std::uint32_t>(data.size());
+        for (int byte = 0; byte < 4; ++byte) {
+            out.push_back(static_cast<char>((size >> (byte * 8)) & 0xFFu));
+        }
+        return out;
+    }
 }
 
 int main() {
@@ -178,8 +216,8 @@ int main() {
         check(request.find("GET /api/games HTTP/1.1") != std::string::npos, "path is sent verbatim");
         check(request.find("Host: 127.0.0.1") != std::string::npos, "Host header carries the port");
         check(request.find("Connection: close") != std::string::npos, "client asks the server to close");
-        check(request.find("Accept-Encoding: identity") != std::string::npos,
-              "the client asks for a body it can read without inflating it");
+        check(request.find("Accept-Encoding: gzip\r\n") != std::string::npos,
+              "the client asks for a compressed body");
 
         server.stop();
     }
@@ -301,6 +339,65 @@ int main() {
             linear::http::request("GET", baseUrl(server) + "/chunked");
         check(response.ok(), "a chunked response is a success");
         check(response.body == "{\"a\":1}", "chunk sizes are framing, not body bytes");
+
+        server.stop();
+    }
+
+    {
+        // What a server sends back when it honours Accept-Encoding: gzip. The
+        // Content-Length is the compressed size, because that is what crossed
+        // the wire; the caller must still receive the original bytes.
+        const std::string json = "{\"success\":true,\"games\":[{\"id\":7,\"title\":\"Sky\"}]}";
+        const std::string compressed = gzipStream(json);
+        StubServer server("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                          "Content-Encoding: gzip\r\nContent-Length: " +
+                              std::to_string(compressed.size()) +
+                              "\r\nConnection: close\r\n\r\n" + compressed,
+                          1);
+        check(server.start(), "gzip stub server listens");
+
+        const linear::http::Response response =
+            linear::http::request("GET", baseUrl(server) + "/api/games");
+        check(response.ok(), "a gzip response is a success");
+        check(response.body == json,
+              "a gzip body arrives inflated to the bytes the server compressed");
+        check(response.error.empty(), "inflating a good body reports no error");
+
+        server.stop();
+    }
+
+    {
+        // A gzip body that stops before its trailer is what a dropped
+        // connection leaves behind: it must fail, not hand over a prefix.
+        const std::string json = "{\"success\":true}";
+        std::string compressed = gzipStream(json);
+        compressed.resize(compressed.size() - 4);
+        StubServer server("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " +
+                              std::to_string(compressed.size()) + "\r\n\r\n" + compressed,
+                          1);
+        check(server.start(), "truncated gzip stub server listens");
+
+        const linear::http::Response response =
+            linear::http::request("GET", baseUrl(server) + "/api/games");
+        check(!response.error.empty(), "a gzip body cut short reports an error");
+        check(response.body.empty(), "a gzip body cut short yields no body");
+
+        server.stop();
+    }
+
+    {
+        // Nothing could decode this, so the caller gets it back byte for byte
+        // rather than a body silently run through a decoder for something else.
+        const std::string encoded("\xce\xb1\xce\xb2\xce\xb3", 6);
+        StubServer server("HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: " +
+                              std::to_string(encoded.size()) + "\r\n\r\n" + encoded,
+                          1);
+        check(server.start(), "unreadable-encoding stub server listens");
+
+        const linear::http::Response response =
+            linear::http::request("GET", baseUrl(server) + "/page");
+        check(response.ok(), "a body in an encoding the client does not read is still a response");
+        check(response.body == encoded, "such a body is passed through untouched");
 
         server.stop();
     }

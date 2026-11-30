@@ -41,6 +41,12 @@ namespace {
 
 constexpr int kReadChunk = 16384;
 
+// How large a body this client will hand a caller. The bound is on what the
+// caller receives, not on what travelled: a compressed body is inflated first
+// and checked against the same limit, so asking for gzip cannot deliver more
+// than an uncompressed answer could.
+constexpr std::size_t kMaxResponseBytes = 8u * 1024u * 1024u;
+
 // A TLS record carries at most 2^14 bytes of plaintext, plus its header and the
 // cipher's trailer. A record longer than this is not something to try to read.
 constexpr std::size_t kMaxTlsRecord = 5 + 16384 + 2048;
@@ -232,19 +238,39 @@ long long declaredLength(const std::string& headers) {
     return std::atoll(headers.c_str() + position + std::strlen("content-length:"));
 }
 
-// True when the body arrived compressed. A server only compresses what the
-// request asked for, so in practice this is gzip; `x-gzip` is the older spelling
-// of the same thing and some proxies still use it.
-bool isGzipEncoded(const std::string& headers) {
+// The trimmed value of one header in a raw header block, or empty when the
+// response did not carry it. Lines are matched whole, so a header whose name
+// merely ends in this one is not mistaken for it, and the value is compared as
+// a value rather than searched for a word.
+std::string headerValue(const std::string& headers, const char* name) {
     const std::string lowered = lower(headers);
-    const std::size_t position = lowered.find("content-encoding:");
-    if (position == std::string::npos) {
-        return false;
+    const std::size_t length = std::strlen(name);
+    std::size_t cursor = 0;
+    while (cursor < lowered.size()) {
+        std::size_t end = lowered.find("\r\n", cursor);
+        if (end == std::string::npos) end = lowered.size();
+        if (lowered.compare(cursor, length, name) == 0 && cursor + length < end &&
+            lowered[cursor + length] == ':') {
+            std::size_t begin = cursor + length + 1;
+            while (begin < end && (lowered[begin] == ' ' || lowered[begin] == '\t')) ++begin;
+            std::size_t stop = end;
+            while (stop > begin && (lowered[stop - 1] == ' ' || lowered[stop - 1] == '\t')) --stop;
+            return lowered.substr(begin, stop - begin);
+        }
+        cursor = end + 2;
     }
-    std::size_t end = lowered.find("\r\n", position);
-    if (end == std::string::npos) end = lowered.size();
-    const std::string value = lowered.substr(position, end - position);
-    return value.find("gzip") != std::string::npos;
+    return std::string();
+}
+
+// True when the body arrived in an encoding this client can undo. Only gzip is
+// asked for, and `x-gzip` is the older spelling of the same thing some proxies
+// still use. Anything else - a `br` body from a server that compressed anyway,
+// or a list of encodings this client cannot apply in order - is not touched:
+// the caller gets exactly the bytes that arrived instead of a half-decoded
+// body it would fail to parse.
+bool isGzipEncoded(const std::string& headers) {
+    const std::string encoding = headerValue(headers, "content-encoding");
+    return encoding == "gzip" || encoding == "x-gzip";
 }
 
 bool isChunked(const std::string& headers) {
@@ -885,7 +911,7 @@ Response request(const std::string& method,
             onProgress(inBody, declared);
         }
 
-        if (raw.size() > 8 * 1024 * 1024) {
+        if (raw.size() > kMaxResponseBytes) {
             break;  // a runaway response must not grow without bound
         }
     }
@@ -950,6 +976,13 @@ Response request(const std::string& method,
             // A body that cannot be inflated is not a body: the caller gets the
             // reason instead of JSON it would fail to parse further downstream.
             response.error = "Could not decompress the response: " + gzipError;
+            response.headers = headers;
+            return response;
+        }
+        if (inflated.size() > kMaxResponseBytes) {
+            // The compressed form fitted; what it expands to does not. Refusing
+            // here is what keeps a small bomb from becoming a large body.
+            response.error = "The response body is larger than this client will hold.";
             response.headers = headers;
             return response;
         }

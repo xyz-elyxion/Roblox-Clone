@@ -51,6 +51,20 @@ struct StereoGain {
     float right = 0.70710678f;
 };
 
+// Where a sound sits between the speakers, from the geometry that decides it:
+// `towardRight` is the dot product of the unit direction to the sound with the
+// listener's right vector, so -1 is hard left, +1 hard right. `spatial` says
+// whether the script placed the sound in the world at all; a sound with no place
+// has no side and stays in the middle, as does one whose direction is not a
+// number. The caller works out the direction once - it already needs it for the
+// distance - and this is the one place that turns it into a side.
+inline float panFromRight(float towardRight, bool spatial) {
+    if (!spatial || !std::isfinite(towardRight)) {
+        return 0.0f;
+    }
+    return std::clamp(towardRight, -1.0f, 1.0f);
+}
+
 inline StereoGain panGains(float pan) {
     StereoGain gain;
     if (!std::isfinite(pan)) {

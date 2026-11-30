@@ -1972,8 +1972,8 @@ int main(int argc, char** argv) {
                                 if (distance > 0.001f) {
                                     const linearmath::vec3 direction =
                                         toSound * (1.0f / distance);
-                                    pan = std::clamp(linearmath::dot(direction, camera.Right),
-                                                     -1.0f, 1.0f);
+                                    pan = linear::audio::panFromRight(
+                                        linearmath::dot(direction, camera.Right), true);
                                 }
                             }
                             linear::audio::play(*clip, volume, false, pan);

@@ -60,6 +60,33 @@ void testPan() {
         check(std::fabs(gain.left * gain.left + gain.right * gain.right - 1.0f) < 1e-4f,
               "equal power at pan " + std::to_string(pan));
     }
+
+    // The ear a sound lands in comes from the listener's right vector: a sound to
+    // the right is in the right ear, the same sound on the left is its mirror, and
+    // one straight ahead is the middle. A sound the script never placed has no
+    // direction to be panned by, so it keeps the middle wherever it is.
+    const linear::audio::StereoGain fromRight = linear::audio::panGains(
+        linear::audio::panFromRight(1.0f, true));
+    const linear::audio::StereoGain fromLeft = linear::audio::panGains(
+        linear::audio::panFromRight(-1.0f, true));
+    check(fromRight.right > 0.999f && fromRight.left < 0.001f,
+          "a sound to the listener's right is in the right ear");
+    check(std::fabs(fromRight.left - fromLeft.right) < 1e-5f &&
+              std::fabs(fromRight.right - fromLeft.left) < 1e-5f,
+          "hard left and hard right are mirror images");
+
+    const linear::audio::StereoGain ahead = linear::audio::panGains(
+        linear::audio::panFromRight(0.0f, true));
+    check(std::fabs(ahead.left - ahead.right) < 1e-5f, "a sound straight ahead is centred");
+
+    const linear::audio::StereoGain unplaced = linear::audio::panGains(
+        linear::audio::panFromRight(1.0f, false));
+    check(std::fabs(unplaced.left - unplaced.right) < 1e-5f,
+          "a non-positional sound stays centred wherever it is");
+    check(std::fabs(linear::audio::panFromRight(std::nanf(""), true)) < 1e-5f,
+          "a direction that is not a number is the middle");
+    check(std::fabs(linear::audio::panFromRight(3.0f, true) - 1.0f) < 1e-5f,
+          "past the right end is clamped to it");
 }
 
 void testNames() {

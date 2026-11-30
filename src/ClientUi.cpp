@@ -16,28 +16,39 @@
 #include "WebJson.h"
 #include "Vehicle.h"
 
+// The client's chrome is cut from the same grid as the world it floats over:
+// square plates, one hairline outline, and at most one accent edge on each
+// surface, facing the view. Nothing is rounded and nothing drops a shadow, so
+// the only soft thing on screen is the game itself.
+//
+// Type is one family at one size. The hierarchy comes from ink (text, muted,
+// accent) and from space rather than from tracked capitals, which is what the
+// words here used to be: a label above every heading in the same voice as the
+// heading is a label that says nothing.
 void applyModernPlayerStyle() {
     LinearUIStyle& style = LinearUI::GetStyle();
-    style.WindowRounding = 18.0f;
-    style.ChildRounding = 14.0f;
-    style.FrameRounding = 10.0f;
-    style.PopupRounding = 12.0f;
-    style.ScrollbarRounding = 12.0f;
-    style.GrabRounding = 10.0f;
+    style.WindowRounding = 0.0f;
+    style.ChildRounding = 0.0f;
+    style.FrameRounding = 0.0f;
+    style.PopupRounding = 0.0f;
+    style.ScrollbarRounding = 0.0f;
+    style.GrabRounding = 0.0f;
+    // The plates outline themselves (see chrome::plate), so a window border on
+    // top of that would be a second line in a different colour.
     style.WindowBorderSize = 0.0f;
-    style.FrameBorderSize = 0.0f;
-    style.WindowPadding = LinearVec2(18.0f, 18.0f);
-    style.FramePadding = LinearVec2(12.0f, 10.0f);
-    style.ItemSpacing = LinearVec2(12.0f, 12.0f);
+    style.FrameBorderSize = 1.0f;
+    style.WindowPadding = LinearVec2(16.0f, 14.0f);
+    style.FramePadding = LinearVec2(10.0f, 6.0f);
+    style.ItemSpacing = LinearVec2(10.0f, 8.0f);
 
     // The palette is the project's own, from UiTheme.h. Only the translucency
     // stays local: these panels float over the world and must let it show
     // through, which the tool windows have no reason to do.
     linear::ui::theme::applyColors(style);
-    style.Colors[LinearUICol_WindowBg].w = 0.92f;
-    style.Colors[LinearUICol_ChildBg].w = 0.88f;
-    style.Colors[LinearUICol_PopupBg].w = 0.96f;
-    style.Colors[LinearUICol_Border].w = 0.30f;
+    style.Colors[LinearUICol_WindowBg].w = 0.94f;
+    style.Colors[LinearUICol_ChildBg].w = 0.94f;
+    style.Colors[LinearUICol_PopupBg].w = 0.97f;
+    style.Colors[LinearUICol_Border].w = 0.55f;
 }
 
 LinearUIWindowFlags overlayFlags() {
@@ -46,30 +57,6 @@ LinearUIWindowFlags overlayFlags() {
            LinearUIWindowFlags_NoFocusOnAppearing |
            LinearUIWindowFlags_NoNav |
            LinearUIWindowFlags_NoMove;
-}
-
-void drawLabel(const char* text) {
-    LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::muted());
-    LinearUI::TextUnformatted(text);
-    LinearUI::PopStyleColor();
-}
-
-// A dark button lights up when the pointer arrives and a pale one has to go the
-// other way, or the hover reads as disabled on the light palette.
-LinearVec4 shiftColor(const LinearVec4& color, float step) {
-    return LinearVec4(std::min(std::max(color.x + step, 0.0f), 1.0f),
-                  std::min(std::max(color.y + step, 0.0f), 1.0f),
-                  std::min(std::max(color.z + step, 0.0f), 1.0f), color.w);
-}
-
-bool modernButton(const char* label, const LinearVec2& size, const LinearVec4& color) {
-    const bool light = linear::ui::theme::isLight();
-    LinearUI::PushStyleColor(LinearUICol_Button, color);
-    LinearUI::PushStyleColor(LinearUICol_ButtonHovered, shiftColor(color, light ? -0.07f : 0.08f));
-    LinearUI::PushStyleColor(LinearUICol_ButtonActive, shiftColor(color, light ? -0.14f : -0.06f));
-    bool pressed = LinearUI::Button(label, size);
-    LinearUI::PopStyleColor(3);
-    return pressed;
 }
 
 namespace {
@@ -87,9 +74,9 @@ LinearVec4 fadedColor(LinearVec4 color, float alpha) {
     return color;
 }
 
-// The marks in the tab strip and on a row's buttons are drawn from circles,
-// lines and rectangles: a glyph font would be one more file the packaged build
-// carries, and this is all that has to read at eighteen pixels.
+// The marks in the rail and on a row's buttons are drawn from circles, lines and
+// rectangles: a glyph font would be one more file the packaged build carries, and
+// this is all that has to read at eighteen pixels.
 enum MenuIcon {
     MENU_ICON_PEOPLE,
     MENU_ICON_SETTINGS,
@@ -180,47 +167,201 @@ void drawMenuIcon(LinearDrawList* draw, MenuIcon icon, const LinearVec2& center,
     }
 }
 
-// A tab is an item with no look of its own. The mark under the open one is what
-// says which page is showing, so a hovered tab brightens without ever reading as
-// selected.
-bool escapeTabButton(const char* label, EscapeMenuTab tab, MenuIcon icon, float width,
-                     float height, float uiScale) {
+// The pieces every plate is built from. A surface is a square with a hairline
+// outline and, at most, one accent edge: that edge is what says which way the
+// surface faces, so the client never needs a shadow or a rounded corner to keep
+// two panels from reading as one.
+namespace chrome {
+
+constexpr float kOutline = 1.0f;
+constexpr float kEdge = 3.0f;
+
+enum class Edge { None, Top, Left, Right, Bottom };
+enum class Tone { Quiet, Primary, Danger };
+
+LinearVec4 plateFill() { return fadedColor(linear::ui::theme::colors().panel, 0.94f); }
+
+void plate(LinearDrawList* draw, const LinearVec2& min, const LinearVec2& max, Edge edge) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    draw->AddRect(min, max, packedColor(palette.border), 0.0f, 0, kOutline);
+    switch (edge) {
+        case Edge::Top:
+            draw->AddRectFilled(min, LinearVec2(max.x, min.y + kEdge),
+                                packedColor(palette.accentStrong));
+            break;
+        case Edge::Left:
+            draw->AddRectFilled(min, LinearVec2(min.x + kEdge, max.y),
+                                packedColor(palette.accentStrong));
+            break;
+        case Edge::Right:
+            draw->AddRectFilled(LinearVec2(max.x - kEdge, min.y), max,
+                                packedColor(palette.accentStrong));
+            break;
+        case Edge::Bottom:
+            draw->AddRectFilled(LinearVec2(min.x, max.y - kEdge), max,
+                                packedColor(palette.accentStrong));
+            break;
+        case Edge::None:
+            break;
+    }
+}
+
+// The plate of the window currently being drawn, outlined on its outside edge.
+void windowPlate(LinearDrawList* draw, Edge edge) {
+    const LinearVec2 pos = LinearUI::GetWindowPos();
+    const LinearVec2 size = LinearUI::GetWindowSize();
+    plate(draw, pos, LinearVec2(pos.x + size.x, pos.y + size.y), edge);
+}
+
+void centeredText(LinearDrawList* draw, const LinearVec2& min, const LinearVec2& extent,
+                  LinearU32 color, const char* text) {
+    const LinearVec2 textSize = LinearUI::CalcTextSize(text);
+    draw->AddText(LinearVec2(min.x + (extent.x - textSize.x) * 0.5f,
+                             min.y + (extent.y - textSize.y) * 0.5f),
+                  color, text);
+}
+
+// A button is a plate with a word on it, filled only when it is the page's one
+// action: a stack of filled buttons is a stack the eye has to weigh, so every
+// other action is outlined and waits to be read.
+bool button(const char* label, const LinearVec2& size, Tone tone) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    const LinearVec2 origin = LinearUI::GetCursorScreenPos();
+    const LinearVec2 extent(size.x > 0.0f ? size.x : LinearUI::GetContentRegionAvail().x, size.y);
+    LinearUI::PushID(label);
+    const bool pressed = LinearUI::InvisibleButton("##plate", extent);
+    const bool hovered = LinearUI::IsItemHovered();
+    LinearUI::PopID();
+
+    LinearVec4 fill = palette.frame;
+    LinearVec4 ink = palette.text;
+    LinearVec4 outline = palette.border;
+    float thickness = kOutline;
+    if (tone == Tone::Primary) {
+        fill = palette.accentStrong;
+        // Mint takes dark ink; the deep shade the light palette uses takes white.
+        ink = linear::ui::theme::isLight() ? palette.panel : palette.background;
+        outline = hovered ? ink : palette.accentStrong;
+        thickness = hovered ? kOutline * 2.0f : kOutline;
+    } else if (tone == Tone::Danger) {
+        // The frame carries the warning and the words stay in full ink: the
+        // palette's red is a mark, and on the pale one it is not dark enough to
+        // spell a label with.
+        fill = hovered ? palette.frameHovered : palette.frame;
+        ink = palette.text;
+        outline = palette.error;
+    } else if (hovered) {
+        fill = palette.frameHovered;
+        outline = palette.muted;
+    }
+
+    LinearDrawList* draw = LinearUI::GetWindowDrawList();
+    const LinearVec2 maxCorner(origin.x + extent.x, origin.y + extent.y);
+    draw->AddRectFilled(origin, maxCorner, packedColor(fill));
+    draw->AddRect(origin, maxCorner, packedColor(outline), 0.0f, 0, thickness);
+    centeredText(draw, origin, extent, packedColor(ink), label);
+    return pressed;
+}
+
+// A hotbar slot: a square with its key in the corner, so the number reads as the
+// key that picks the slot rather than as the slot's label.
+void slot(LinearDrawList* draw, const LinearVec2& min, float size, int index) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    const LinearVec2 maxCorner(min.x + size, min.y + size);
+    draw->AddRectFilled(min, maxCorner, packedColor(palette.frame));
+    draw->AddRect(min, maxCorner, packedColor(palette.border), 0.0f, 0, kOutline);
+    const std::string number = std::to_string(index);
+    draw->AddText(LinearVec2(min.x + 5.0f, min.y + 3.0f), packedColor(palette.muted),
+                  number.c_str());
+}
+
+// A key printed as the key it is, for a prompt about pressing it.
+void keycap(LinearDrawList* draw, const LinearVec2& min, float size, const char* key) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    const LinearVec2 maxCorner(min.x + size, min.y + size);
+    draw->AddRectFilled(min, maxCorner, packedColor(palette.frame));
+    draw->AddRect(min, maxCorner, packedColor(palette.muted), 0.0f, 0, kOutline);
+    centeredText(draw, min, LinearVec2(size, size), packedColor(palette.text), key);
+}
+
+// Health as ten notches rather than a smooth bar with a number inside it: a
+// glance answers "how many left" without reading anything, which is what a
+// health bar is for and what a labelled progress bar is not.
+void notches(LinearDrawList* draw, const LinearVec2& min, float width, float height,
+             float fraction, bool low) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    const int count = 10;
+    const float gap = 3.0f;
+    const float notch = std::max(1.0f, (width - gap * static_cast<float>(count - 1)) /
+                                          static_cast<float>(count));
+    const float filled = std::clamp(fraction, 0.0f, 1.0f) * static_cast<float>(count);
+    for (int index = 0; index < count; ++index) {
+        const LinearVec2 from(min.x + (notch + gap) * static_cast<float>(index), min.y);
+        const LinearVec2 to(from.x + notch, min.y + height);
+        draw->AddRectFilled(from, to, packedColor(palette.progressTrack));
+        const float covered = std::clamp(filled - static_cast<float>(index), 0.0f, 1.0f);
+        if (covered > 0.0f) {
+            draw->AddRectFilled(from, LinearVec2(from.x + notch * covered, to.y),
+                                packedColor(low ? palette.error : palette.ok));
+        }
+    }
+}
+
+// A player's score as a rail under their name, measured against the best score
+// in the session. A bare number column says who is ahead only after you read
+// four numbers; a rail says it at a glance, which is the whole point of a score
+// a world keeps per player.
+void scoreRail(LinearDrawList* draw, const LinearVec2& min, float width, float fraction) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    const LinearVec2 to(min.x + width, min.y + 2.0f);
+    draw->AddRectFilled(min, to, packedColor(palette.border));
+    if (fraction > 0.0f) {
+        draw->AddRectFilled(min, LinearVec2(min.x + width * std::clamp(fraction, 0.0f, 1.0f),
+                                           to.y),
+                            packedColor(palette.accentStrong));
+    }
+}
+
+}  // namespace chrome
+
+// A page in the menu's rail. The open page is marked by the accent bar at the
+// rail's edge and by full ink; a hovered one only brightens, so hovering never
+// reads as switching pages.
+bool railItem(const char* label, EscapeMenuTab tab, MenuIcon icon, float width, float height,
+              float uiScale) {
     const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 origin = LinearUI::GetCursorScreenPos();
     LinearUI::PushID(static_cast<int>(tab));
-    const bool pressed = LinearUI::InvisibleButton("##tab", LinearVec2(width, height));
+    const bool pressed = LinearUI::InvisibleButton("##page", LinearVec2(width, height));
     const bool hovered = LinearUI::IsItemHovered();
     LinearUI::PopID();
 
     const bool active = escapeMenuTab == tab;
-    const LinearVec4 tint = (active || hovered) ? palette.text : palette.muted;
-    const float iconSize = UiScale::Px(20.0f, uiScale);
-    const float gap = UiScale::Px(10.0f, uiScale);
-    const LinearVec2 textSize = LinearUI::CalcTextSize(label);
-    const float total = iconSize + gap + textSize.x;
-    const float left = origin.x + std::max(0.0f, (width - total) * 0.5f);
-    const float middle = origin.y + height * 0.5f;
-
+    const LinearVec4 ink = (active || hovered) ? palette.text : palette.muted;
     LinearDrawList* draw = LinearUI::GetWindowDrawList();
-    drawMenuIcon(draw, icon, LinearVec2(left + iconSize * 0.5f, middle), iconSize,
-                 packedColor(tint));
-    draw->AddText(LinearVec2(left + iconSize + gap, middle - textSize.y * 0.5f),
-                  packedColor(tint), label);
+    const LinearVec2 maxCorner(origin.x + width, origin.y + height);
     if (active) {
-        draw->AddRectFilled(LinearVec2(origin.x, origin.y + height - UiScale::Px(3.0f, uiScale)),
-                            LinearVec2(origin.x + width, origin.y + height),
+        draw->AddRectFilled(origin, maxCorner, packedColor(palette.frame));
+        draw->AddRectFilled(origin, LinearVec2(origin.x + chrome::kEdge, maxCorner.y),
                             packedColor(palette.accentStrong));
     }
+    const float iconSize = UiScale::Px(18.0f, uiScale);
+    const float gap = UiScale::Px(10.0f, uiScale);
+    const float left = origin.x + UiScale::Px(14.0f, uiScale);
+    drawMenuIcon(draw, icon, LinearVec2(left + iconSize * 0.5f, origin.y + height * 0.5f),
+                 iconSize, packedColor(ink));
+    const LinearVec2 textSize = LinearUI::CalcTextSize(label);
+    draw->AddText(LinearVec2(left + iconSize + gap, origin.y + (height - textSize.y) * 0.5f),
+                  packedColor(ink), label);
     return pressed;
 }
 
 // A small square mark beside a player: open their profile, report them, block
 // them. The tooltip is the label, and the item's id, so three of them can sit on
 // one row without colliding.
-bool menuIconButton(MenuIcon icon, const char* tooltip, float size, float uiScale) {
+bool menuIconButton(MenuIcon icon, const char* tooltip, float size) {
     const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 origin = LinearUI::GetCursorScreenPos();
-    const float rounding = UiScale::Px(9.0f, uiScale);
     LinearUI::PushID(tooltip);
     const bool pressed = LinearUI::InvisibleButton("##mark", LinearVec2(size, size));
     const bool hovered = LinearUI::IsItemHovered();
@@ -230,56 +371,28 @@ bool menuIconButton(MenuIcon icon, const char* tooltip, float size, float uiScal
     LinearDrawList* draw = LinearUI::GetWindowDrawList();
     const LinearVec2 maxCorner(origin.x + size, origin.y + size);
     draw->AddRectFilled(origin, maxCorner,
-                        packedColor(hovered ? palette.frameHovered : palette.frame), rounding);
+                        packedColor(hovered ? palette.frameHovered : palette.frame));
     draw->AddRect(origin, maxCorner, packedColor(hovered ? palette.muted : palette.border),
-                  rounding, 0, 1.0f);
+                  0.0f, 0, chrome::kOutline);
     drawMenuIcon(draw, icon, LinearVec2(origin.x + size * 0.5f, origin.y + size * 0.5f),
-                 size * 0.62f, packedColor(hovered ? palette.text : palette.muted));
-    return pressed;
-}
-
-// The outlined button a player row ends with. A filled button next to three
-// quiet marks would be the only thing the eye lands on, and adding a friend is
-// one action of several.
-bool outlineButton(const char* label, const LinearVec2& size, float uiScale) {
-    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
-    const LinearVec2 origin = LinearUI::GetCursorScreenPos();
-    const float rounding = UiScale::Px(9.0f, uiScale);
-    LinearUI::PushID(label);
-    const bool pressed = LinearUI::InvisibleButton("##outline", size);
-    const bool hovered = LinearUI::IsItemHovered();
-    LinearUI::PopID();
-
-    LinearDrawList* draw = LinearUI::GetWindowDrawList();
-    const LinearVec2 maxCorner(origin.x + size.x, origin.y + size.y);
-    if (hovered) {
-        draw->AddRectFilled(origin, maxCorner, packedColor(fadedColor(palette.text, 0.07f)),
-                            rounding);
-    }
-    draw->AddRect(origin, maxCorner, packedColor(hovered ? palette.text : palette.border), rounding,
-                  0, 1.0f);
-    const LinearVec2 textSize = LinearUI::CalcTextSize(label);
-    draw->AddText(LinearVec2(origin.x + (size.x - textSize.x) * 0.5f,
-                           origin.y + (size.y - textSize.y) * 0.5f),
-                  packedColor(palette.text), label);
+                 size * 0.58f, packedColor(hovered ? palette.text : palette.muted));
     return pressed;
 }
 
 // A list row cannot be a 3D portrait, so the tile is the figure a player would
 // recognise: their head colour over their shirt colour.
 void drawMenuAvatar(LinearDrawList* draw, const LinearVec2& origin, float size,
-                    const linearmath::vec3& head, const linearmath::vec3& torso, float uiScale) {
+                    const linearmath::vec3& head, const linearmath::vec3& torso) {
     const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
-    const float rounding = UiScale::Px(9.0f, uiScale);
     const LinearVec2 maxCorner(origin.x + size, origin.y + size);
-    draw->AddRectFilled(origin, maxCorner, packedColor(palette.panel), rounding);
-    draw->AddRectFilled(LinearVec2(origin.x + size * 0.20f, origin.y + size * 0.54f),
-                        LinearVec2(origin.x + size * 0.80f, origin.y + size * 0.99f),
-                        packedColor(LinearVec4(torso.x, torso.y, torso.z, 1.0f)), rounding * 0.7f);
-    draw->AddCircleFilled(LinearVec2(origin.x + size * 0.5f, origin.y + size * 0.38f),
+    draw->AddRectFilled(origin, maxCorner, packedColor(palette.frame));
+    draw->AddRectFilled(LinearVec2(origin.x + size * 0.18f, origin.y + size * 0.52f),
+                        LinearVec2(origin.x + size * 0.82f, origin.y + size * 0.98f),
+                        packedColor(LinearVec4(torso.x, torso.y, torso.z, 1.0f)));
+    draw->AddCircleFilled(LinearVec2(origin.x + size * 0.5f, origin.y + size * 0.36f),
                           size * 0.21f, packedColor(LinearVec4(head.x, head.y, head.z, 1.0f)),
                           18);
-    draw->AddRect(origin, maxCorner, packedColor(palette.border), rounding, 0, 1.0f);
+    draw->AddRect(origin, maxCorner, packedColor(palette.border), 0.0f, 0, chrome::kOutline);
 }
 
 // A name resolved to an account id costs one request, and a session asks about
@@ -305,6 +418,30 @@ void setReportTarget(const std::string& username) {
     reportTargetKind = username.empty() ? 0 : 1;
     reportTargetName = username;
     copyToBuffer(reportTargetInput, sizeof(reportTargetInput), username);
+}
+
+// A paragraph of explanation under a control. Muted and wrapped, because it is
+// the one voice on these plates that is never the thing to act on.
+void note(const char* text) {
+    LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::muted());
+    LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() + LinearUI::GetContentRegionAvail().x);
+    LinearUI::TextWrapped("%s", text);
+    LinearUI::PopTextWrapPos();
+    LinearUI::PopStyleColor();
+}
+
+// A status line: what the last action did, in the colour of its outcome. It is
+// the one place the client says "the site did not take that" in words.
+void statusLine() {
+    if (menuStatus.empty()) {
+        return;
+    }
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
+    LinearUI::PushStyleColor(LinearUICol_Text, menuStatusIsError ? palette.error : palette.muted);
+    LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() + LinearUI::GetContentRegionAvail().x);
+    LinearUI::TextWrapped("%s", menuStatus.c_str());
+    LinearUI::PopTextWrapPos();
+    LinearUI::PopStyleColor();
 }
 
 // The site names every account by id, and the menu only knows the names in this
@@ -458,12 +595,12 @@ void drawPeopleRows(float uiScale) {
                    false});
     }
 
-    const float rowHeight = UiScale::Px(62.0f, uiScale);
-    const float tile = UiScale::Px(42.0f, uiScale);
-    const float mark = UiScale::Px(34.0f, uiScale);
-    const float friendWidth = UiScale::Px(120.0f, uiScale);
-    const float friendHeight = UiScale::Px(34.0f, uiScale);
-    const float gap = UiScale::Px(8.0f, uiScale);
+    const float rowHeight = UiScale::Px(56.0f, uiScale);
+    const float tile = UiScale::Px(32.0f, uiScale);
+    const float mark = UiScale::Px(30.0f, uiScale);
+    const float actionWidth = UiScale::Px(112.0f, uiScale);
+    const float actionHeight = UiScale::Px(28.0f, uiScale);
+    const float gap = UiScale::Px(6.0f, uiScale);
     const float edge = UiScale::Px(10.0f, uiScale);
 
     for (std::size_t index = 0; index < people.size(); ++index) {
@@ -475,32 +612,40 @@ void drawPeopleRows(float uiScale) {
         const LinearVec2 maxCorner(origin.x + width, origin.y + rowHeight);
 
         // The row is a target for the eye before it is a target for the mouse, so
-        // the whole strip lights up together.
+        // the whole strip lights up together. A hairline under it is the only
+        // division: a filled card per person would chop the list into boxes.
         const LinearVec2 mouse = LinearUI::GetIO().MousePos;
         const bool hovered = mouse.x >= origin.x && mouse.x <= maxCorner.x && mouse.y >= origin.y &&
                              mouse.y <= maxCorner.y;
         LinearDrawList* draw = LinearUI::GetWindowDrawList();
-        draw->AddRectFilled(origin, maxCorner, packedColor(hovered ? palette.frame : palette.panel),
-                            UiScale::Px(10.0f, uiScale));
-        drawMenuAvatar(draw, LinearVec2(origin.x + edge, origin.y + (rowHeight - tile) * 0.5f), tile,
-                       person.head, person.torso, uiScale);
+        if (hovered) {
+            // A wash of the text colour rather than a grey plate: it keeps the
+            // row's secondary line readable on both palettes.
+            draw->AddRectFilled(origin, maxCorner,
+                                packedColor(fadedColor(palette.text, 0.06f)));
+        }
+        draw->AddLine(LinearVec2(origin.x, maxCorner.y), LinearVec2(maxCorner.x, maxCorner.y),
+                      packedColor(palette.border), chrome::kOutline);
+        drawMenuAvatar(draw, LinearVec2(origin.x + edge, origin.y + (rowHeight - tile) * 0.5f),
+                       tile, person.head, person.torso);
 
         const float textX = origin.x + edge + tile + UiScale::Px(12.0f, uiScale);
         // What the icons below will take, so the name is cut to what is left
         // rather than painted underneath them.
         float reserved = mark;
         if (!person.isMe) {
-            reserved += (mark + gap) * 2 + friendWidth + gap;
+            reserved += (mark + gap) * 2 + actionWidth + gap;
         }
         const float nameWidth = std::max(0.0f, (maxCorner.x - edge - reserved - gap) - textX);
         const std::string shownName = fitTextToWidth(person.name, nameWidth);
         const LinearVec2 nameSize = LinearUI::CalcTextSize(shownName.c_str());
         const std::string handle = linear::client_menu::handle(person.name);
         const std::string shownHandle = fitTextToWidth(handle, nameWidth);
-        const float lineGap = UiScale::Px(3.0f, uiScale);
+        const float lineGap = UiScale::Px(2.0f, uiScale);
         const float textHeight = handle.empty() ? nameSize.y : nameSize.y * 2.0f + lineGap;
         const float textY = origin.y + (rowHeight - textHeight) * 0.5f;
-        draw->AddText(LinearVec2(textX, textY), packedColor(palette.text), shownName.c_str());
+        LinearUI::GetWindowDrawList()->AddText(LinearVec2(textX, textY),
+                                               packedColor(palette.text), shownName.c_str());
         if (!shownHandle.empty()) {
             draw->AddText(LinearVec2(textX, textY + nameSize.y + lineGap),
                           packedColor(palette.muted), shownHandle.c_str());
@@ -510,10 +655,11 @@ void drawPeopleRows(float uiScale) {
         // report mark never shifts the things that come before it.
         float right = maxCorner.x - edge;
         if (!person.isMe) {
-            right -= friendWidth;
+            right -= actionWidth;
             LinearUI::SetCursorScreenPos(
-                LinearVec2(right, origin.y + (rowHeight - friendHeight) * 0.5f));
-            if (outlineButton("Add Friend", LinearVec2(friendWidth, friendHeight), uiScale)) {
+                LinearVec2(right, origin.y + (rowHeight - actionHeight) * 0.5f));
+            if (chrome::button("Add friend", LinearVec2(actionWidth, actionHeight),
+                               chrome::Tone::Quiet)) {
                 requestFriend(person.name);
             }
             right -= gap;
@@ -523,14 +669,14 @@ void drawPeopleRows(float uiScale) {
         if (!person.isMe) {
             right -= mark;
             LinearUI::SetCursorScreenPos(LinearVec2(right, markY));
-            if (menuIconButton(MENU_ICON_BLOCK, "Block on the site", mark, uiScale)) {
+            if (menuIconButton(MENU_ICON_BLOCK, "Block on the site", mark)) {
                 blockPlayer(person.name);
             }
             right -= gap;
 
             right -= mark;
             LinearUI::SetCursorScreenPos(LinearVec2(right, markY));
-            if (menuIconButton(MENU_ICON_FLAG, "Report this player", mark, uiScale)) {
+            if (menuIconButton(MENU_ICON_FLAG, "Report this player", mark)) {
                 setReportTarget(person.name);
                 setMenuStatus(std::string());
                 escapeMenuTab = ESCAPE_TAB_REPORT;
@@ -540,7 +686,7 @@ void drawPeopleRows(float uiScale) {
 
         right -= mark;
         LinearUI::SetCursorScreenPos(LinearVec2(right, markY));
-        if (menuIconButton(MENU_ICON_SEARCH, "Open profile on the site", mark, uiScale)) {
+        if (menuIconButton(MENU_ICON_SEARCH, "Open profile on the site", mark)) {
             // The account's own row has no id to look up: the search this would
             // ask leaves the caller out, and /profile is the signed-in account.
             const std::string url =
@@ -552,7 +698,7 @@ void drawPeopleRows(float uiScale) {
             }
         }
 
-        LinearUI::SetCursorScreenPos(LinearVec2(origin.x, maxCorner.y + UiScale::Px(6.0f, uiScale)));
+        LinearUI::SetCursorScreenPos(LinearVec2(origin.x, maxCorner.y));
         // Moving the cursor below the row has to be followed by an item: a window
         // whose last call is a cursor move that grew it fails linearui's assert, and
         // the empty item is what tells the list how tall the row was.
@@ -565,38 +711,45 @@ void drawPeopleRows(float uiScale) {
 
 void renderAuthMenu(float uiScale) {
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float panelWidth = std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(520.0f, uiScale));
-    const float panelHeight = UiScale::Px(360.0f, uiScale);
-    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f, (display.y - panelHeight) * 0.5f), LinearUICond_Always);
+    const float panelWidth =
+        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(440.0f, uiScale));
+    const float panelHeight = UiScale::Px(372.0f, uiScale);
+    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f,
+                                          (display.y - panelHeight) * 0.5f),
+                               LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(panelWidth, panelHeight), LinearUICond_Always);
 
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
     if (LinearUI::Begin("PlayerAuth", nullptr, overlayFlags())) {
+        chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::None);
         // The mark sits in the panel's corner rather than in the flow: the panel
         // has a fixed height, and a longer sign-in message must not push the
         // buttons out of it.
-        const float markSize = UiScale::Px(28.0f, uiScale);
+        const float markSize = UiScale::Px(26.0f, uiScale);
         const LinearVec2 panel = LinearUI::GetWindowPos();
         linear::ui::logo::drawMark(
             LinearUI::GetWindowDrawList(),
-            LinearVec2(panel.x + panelWidth - markSize - UiScale::Px(18.0f, uiScale),
-                       panel.y + UiScale::Px(16.0f, uiScale)),
+            LinearVec2(panel.x + panelWidth - markSize - UiScale::Px(16.0f, uiScale),
+                       panel.y + UiScale::Px(14.0f, uiScale)),
             markSize);
 
-        drawLabel("LINEAR PLAYER");
-        LinearUI::TextUnformatted("Sign in through the website");
-        LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() + panelWidth - UiScale::Px(48.0f, uiScale));
-        LinearUI::TextWrapped("Sign in to continue with your account.");
-        LinearUI::PopTextWrapPos();
-        LinearUI::Spacing();
+        LinearUI::TextUnformatted("Sign in");
+        note("Your worlds, friends and scores live on the website. A site that is not running "
+             "only means signing in again later.");
 
         if (std::strlen(authToken) > 0) {
+            LinearUI::Spacing();
             LinearUI::Text("Signed in as %s", myUsername);
-            if (modernButton("Continue", LinearVec2(-1, UiScale::Px(46.0f, uiScale)), linear::ui::theme::primaryButton())) {
+            if (chrome::button("Continue", LinearVec2(-1, UiScale::Px(40.0f, uiScale)),
+                               chrome::Tone::Primary)) {
                 currentState = MENU_PLAY_CHOICE;
             }
         }
 
-        if (modernButton(waitingForWebLogin ? "Waiting for login" : "Login with website", LinearVec2(-1, UiScale::Px(50.0f, uiScale)), linear::ui::theme::primaryButton())) {
+        LinearUI::Spacing();
+        if (chrome::button(waitingForWebLogin ? "Waiting for the site" : "Sign in on the website",
+                           LinearVec2(-1, UiScale::Px(42.0f, uiScale)),
+                           chrome::Tone::Primary)) {
             std::string loginUrl;
             std::string error;
             if (startAuthCallback(loginUrl, error)) {
@@ -608,11 +761,13 @@ void renderAuthMenu(float uiScale) {
             }
         }
 
-        if (modernButton("Create account", LinearVec2(-1, UiScale::Px(42.0f, uiScale)), linear::ui::theme::secondaryButton())) {
+        if (chrome::button("Create an account", LinearVec2(-1, UiScale::Px(36.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             Auth::openBrowser(automaticWebServerUrl() + "/signup");
         }
 
-        if (modernButton("Play as guest", LinearVec2(-1, UiScale::Px(42.0f, uiScale)), linear::ui::theme::secondaryButton())) {
+        if (chrome::button("Play as a guest", LinearVec2(-1, UiScale::Px(36.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             authToken[0] = '\0';
             accountCoins = 0;
             copyToBuffer(myUsername, sizeof(myUsername), "Guest");
@@ -622,11 +777,15 @@ void renderAuthMenu(float uiScale) {
 
         if (showLoginError) {
             LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::error());
+            LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                      LinearUI::GetContentRegionAvail().x);
             LinearUI::TextWrapped("%s", loginErrorMsg);
+            LinearUI::PopTextWrapPos();
             LinearUI::PopStyleColor();
         }
     }
     LinearUI::End();
+    LinearUI::PopStyleColor();
 }
 
 void loadDiscoverGames() {
@@ -707,107 +866,166 @@ bool joinDiscoveredGame(const DiscoverGame& game, std::string& error) {
 
 void renderPlayMenu(float uiScale) {
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float panelWidth = std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(620.0f, uiScale));
-    const float panelHeight = UiScale::Px(330.0f, uiScale);
-    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f, (display.y - panelHeight) * 0.5f), LinearUICond_Always);
+    const float panelWidth =
+        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(440.0f, uiScale));
+    const float panelHeight = UiScale::Px(324.0f, uiScale);
+    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f,
+                                          (display.y - panelHeight) * 0.5f),
+                               LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(panelWidth, panelHeight), LinearUICond_Always);
 
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
     if (LinearUI::Begin("PlayMenu", nullptr, overlayFlags())) {
-        drawLabel(std::strlen(authToken) > 0 ? "SIGNED IN" : "GUEST SESSION");
+        chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::None);
         LinearUI::Text("Welcome, %s", myUsername);
         if (std::strlen(authToken) > 0) {
-            LinearUI::Text("%d coins", accountCoins);
+            LinearUI::SameLine();
+            LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::muted());
+            LinearUI::Text("  %d coins", accountCoins);
+            LinearUI::PopStyleColor();
+        } else {
+            note("You are playing as a guest. Sign in to join games and keep your scores.");
         }
-        LinearUI::TextWrapped("Browse public games and join without leaving the player.");
         LinearUI::Spacing();
 
-        if (modernButton("Browse games", LinearVec2(-1, UiScale::Px(52.0f, uiScale)), linear::ui::theme::primaryButton())) {
+        if (chrome::button("Browse games", LinearVec2(-1, UiScale::Px(44.0f, uiScale)),
+                           chrome::Tone::Primary)) {
             currentState = MENU_GAMES;
             if (!discoverLoaded) {
                 loadDiscoverGames();
             }
         }
 
-        if (modernButton("Open website", LinearVec2(-1, UiScale::Px(42.0f, uiScale)), linear::ui::theme::secondaryButton())) {
+        if (chrome::button("Open the website", LinearVec2(-1, UiScale::Px(36.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             Auth::openBrowser(automaticWebServerUrl() + "/games");
             showLoginError = false;
         }
 
-        if (modernButton("Switch account", LinearVec2(-1, UiScale::Px(42.0f, uiScale)), linear::ui::theme::secondaryButton())) {
+        if (chrome::button("Switch account", LinearVec2(-1, UiScale::Px(36.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             currentState = MENU_AUTH_CHOICE;
             showLoginError = false;
         }
 
         if (showLoginError) {
             LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::error());
+            LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                      LinearUI::GetContentRegionAvail().x);
             LinearUI::TextWrapped("%s", loginErrorMsg);
+            LinearUI::PopTextWrapPos();
             LinearUI::PopStyleColor();
         }
     }
     LinearUI::End();
+    LinearUI::PopStyleColor();
 }
 
 void renderGamesMenu(float uiScale) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float panelWidth = std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(760.0f, uiScale));
-    const float panelHeight = std::min(display.y - UiScale::Px(40.0f, uiScale), UiScale::Px(620.0f, uiScale));
-    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f, (display.y - panelHeight) * 0.5f), LinearUICond_Always);
+    const float panelWidth =
+        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(720.0f, uiScale));
+    const float panelHeight =
+        std::min(display.y - UiScale::Px(40.0f, uiScale), UiScale::Px(600.0f, uiScale));
+    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f,
+                                          (display.y - panelHeight) * 0.5f),
+                               LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(panelWidth, panelHeight), LinearUICond_Always);
 
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
     if (LinearUI::Begin("GamesMenu", nullptr, overlayFlags())) {
-        drawLabel("DISCOVER");
-        LinearUI::Text("Games");
-        LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::muted());
-        LinearUI::TextWrapped("%s", discoverLoaded
-                                    ? "Public games from the website. Press Play to join one."
-                                    : "Loading public games from the website...");
+        chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::Top);
+        LinearUI::TextUnformatted("Games");
+        LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
+        LinearUI::SameLine();
+        LinearUI::Text("%d published",
+                       static_cast<int>(discoverGames.size()));
         LinearUI::PopStyleColor();
-        LinearUI::Spacing();
 
-        if (modernButton("Refresh", LinearVec2(UiScale::Px(110.0f, uiScale), UiScale::Px(34.0f, uiScale)), linear::ui::theme::secondaryButton())) {
+        LinearUI::Spacing();
+        if (chrome::button("Refresh", LinearVec2(UiScale::Px(88.0f, uiScale),
+                                                  UiScale::Px(30.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             loadDiscoverGames();
         }
         LinearUI::SameLine();
-        if (modernButton("Back", LinearVec2(UiScale::Px(90.0f, uiScale), UiScale::Px(34.0f, uiScale)), linear::ui::theme::secondaryButton())) {
+        if (chrome::button("Back", LinearVec2(UiScale::Px(72.0f, uiScale),
+                                               UiScale::Px(30.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             currentState = MENU_PLAY_CHOICE;
         }
-        LinearUI::Separator();
+        LinearUI::Spacing();
 
         const bool signedIn = std::strlen(authToken) > 0;
         if (!signedIn) {
-            LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::warning());
+            LinearUI::PushStyleColor(LinearUICol_Text, palette.warning);
+            LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                      LinearUI::GetContentRegionAvail().x);
             LinearUI::TextWrapped("Browsing as a guest. Sign in to join a game.");
+            LinearUI::PopTextWrapPos();
             LinearUI::PopStyleColor();
-            if (modernButton("Sign in", LinearVec2(-1, UiScale::Px(40.0f, uiScale)), linear::ui::theme::primaryButton())) {
+            if (chrome::button("Sign in", LinearVec2(-1, UiScale::Px(32.0f, uiScale)),
+                               chrome::Tone::Primary)) {
                 currentState = MENU_AUTH_CHOICE;
             }
-            LinearUI::Separator();
+            LinearUI::Spacing();
         }
 
         if (!discoverError.empty()) {
-            LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::error());
+            LinearUI::PushStyleColor(LinearUICol_Text, palette.error);
+            LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                      LinearUI::GetContentRegionAvail().x);
             LinearUI::TextWrapped("%s", discoverError.c_str());
+            LinearUI::PopTextWrapPos();
             LinearUI::PopStyleColor();
         }
 
         LinearUI::BeginChild("GameList", LinearVec2(0, 0), false);
         if (discoverGames.empty()) {
-            LinearUI::TextWrapped("%s", discoverLoaded ? "No public games have been published yet."
-                                                    : "No games loaded yet. Press Refresh to try again.");
+            note(discoverLoaded ? "No public games have been published yet."
+                                : "No games loaded yet. Press Refresh to try again.");
         }
 
+        LinearDrawList* draw = LinearUI::GetWindowDrawList();
         for (const DiscoverGame& game : discoverGames) {
             LinearUI::PushID(game.id);
-            const float playWidth = UiScale::Px(84.0f, uiScale);
+            const float playWidth = UiScale::Px(72.0f, uiScale);
+            const float playHeight = UiScale::Px(30.0f, uiScale);
+            const LinearVec2 origin = LinearUI::GetCursorScreenPos();
+            const float rowWidth = LinearUI::GetContentRegionAvail().x;
+            // Where the row's own text will end, before the Play plate is placed
+            // beside it: a cursor moved up to the button must come back down to
+            // here, or the next row is drawn over this one's description.
+            float textBottom = origin.y;
 
-            LinearUI::Text("%s", game.title.c_str());
-            LinearUI::SameLine();
-            const float remaining = LinearUI::GetContentRegionAvail().x;
-            if (remaining > playWidth + UiScale::Px(12.0f, uiScale)) {
-                LinearUI::SetCursorPosX(LinearUI::GetCursorPosX() + remaining - playWidth);
+            // Title over its numbers, with Play at the right edge on the title's
+            // line: the action belongs to the row, not to a card around it.
+            const LinearVec2 titleSize = LinearUI::CalcTextSize(game.title.c_str());
+            draw->AddText(origin, packedColor(palette.text), game.title.c_str());
+            LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
+            LinearUI::SetCursorScreenPos(LinearVec2(origin.x, origin.y + titleSize.y +
+                                                                  UiScale::Px(2.0f, uiScale)));
+            LinearUI::Text("%s  %d parts  %d launches",
+                           game.owner.empty() ? "unknown" : game.owner.c_str(), game.partsCount,
+                           game.launchCount);
+            LinearUI::PopStyleColor();
+            if (!game.description.empty()) {
+                LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
+                LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                          LinearUI::GetContentRegionAvail().x - playWidth);
+                LinearUI::TextWrapped("%s", game.description.c_str());
+                LinearUI::PopTextWrapPos();
+                LinearUI::PopStyleColor();
             }
+            textBottom = LinearUI::GetCursorScreenPos().y;
+
+            LinearUI::SetCursorScreenPos(
+                LinearVec2(origin.x + rowWidth - playWidth,
+                           origin.y + (titleSize.y - playHeight) * 0.5f));
             if (!signedIn) LinearUI::BeginDisabled();
-            if (modernButton("Play", LinearVec2(playWidth, UiScale::Px(30.0f, uiScale)), linear::ui::theme::primaryButton())) {
+            if (chrome::button("Play", LinearVec2(playWidth, playHeight),
+                               chrome::Tone::Primary)) {
                 std::string joinError;
                 if (!joinDiscoveredGame(game, joinError)) {
                     discoverError = joinError;
@@ -815,107 +1033,234 @@ void renderGamesMenu(float uiScale) {
             }
             if (!signedIn) LinearUI::EndDisabled();
 
-            LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::muted());
-            LinearUI::Text("by %s - %d parts - %d launches",
-                        game.owner.empty() ? "unknown" : game.owner.c_str(),
-                        game.partsCount,
-                        game.launchCount);
-            LinearUI::PopStyleColor();
-            if (!game.description.empty()) {
-                LinearUI::TextWrapped("%s", game.description.c_str());
-            }
-            LinearUI::Separator();
+            const float rowBottom = std::max(textBottom, origin.y + playHeight) +
+                                    UiScale::Px(8.0f, uiScale);
+            LinearUI::SetCursorScreenPos(LinearVec2(origin.x, rowBottom));
+            draw->AddLine(LinearVec2(origin.x, rowBottom),
+                          LinearVec2(origin.x + rowWidth, rowBottom),
+                          packedColor(palette.border), chrome::kOutline);
+            LinearUI::Dummy(LinearVec2(rowWidth, UiScale::Px(10.0f, uiScale)));
             LinearUI::PopID();
         }
         LinearUI::EndChild();
     }
     LinearUI::End();
+    LinearUI::PopStyleColor();
 }
 
 void renderTopBar(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float uiScale) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float width = std::min(UiScale::Px(420.0f, uiScale), display.x - UiScale::Px(32.0f, uiScale));
-    LinearUI::SetNextWindowPos(LinearVec2((display.x - width) * 0.5f, UiScale::Px(14.0f, uiScale)), LinearUICond_Always);
-    LinearUI::SetNextWindowSize(LinearVec2(width, UiScale::Px(58.0f, uiScale)), LinearUICond_Always);
+    const float width = std::min(UiScale::Px(340.0f, uiScale), display.x - UiScale::Px(32.0f, uiScale));
+    // A strip is a row of 28-pixel controls in 8 pixels of air: the height is
+    // the row plus its padding, so nothing overflows the plate it is drawn on.
+    const float height = UiScale::Px(44.0f, uiScale);
+    LinearUI::SetNextWindowPos(LinearVec2((display.x - width) * 0.5f, UiScale::Px(12.0f, uiScale)),
+                               LinearUICond_Always);
+    LinearUI::SetNextWindowSize(LinearVec2(width, height), LinearUICond_Always);
+
+    const float padX = UiScale::Px(16.0f, uiScale);
+    const float padY = UiScale::Px(8.0f, uiScale);
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
+    LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding, LinearVec2(padX, padY));
     if (LinearUI::Begin("TopBarHud", nullptr, overlayFlags())) {
-        LinearUI::Text("%s", currentState == ONLINE ? "Online" : "Offline");
-        LinearUI::SameLine();
-        if (modernButton("Leave game", LinearVec2(UiScale::Px(130.0f, uiScale), UiScale::Px(34.0f, uiScale)), linear::ui::theme::dangerButton())) {
-            leaveCurrentGame(parts, physicsWorld);
+        LinearDrawList* draw = LinearUI::GetWindowDrawList();
+        chrome::windowPlate(draw, chrome::Edge::Bottom);
+        const LinearVec2 origin = LinearUI::GetCursorScreenPos();
+        const float buttonHeight = UiScale::Px(28.0f, uiScale);
+        // The state is a square of ink, not a word with a dot: the same shape as
+        // everything else on these plates, and readable from the corner of an eye.
+        const float dot = UiScale::Px(8.0f, uiScale);
+        const bool online = currentState == ONLINE;
+        draw->AddRectFilled(LinearVec2(origin.x, origin.y + (buttonHeight - dot) * 0.5f),
+                            LinearVec2(origin.x + dot,
+                                       origin.y + (buttonHeight + dot) * 0.5f),
+                            packedColor(online ? palette.ok : palette.muted));
+
+        const LinearVec2 labelSize =
+            LinearUI::CalcTextSize(online ? "Online" : "Offline");
+        draw->AddText(LinearVec2(origin.x + dot + UiScale::Px(10.0f, uiScale),
+                                 origin.y + (buttonHeight - labelSize.y) * 0.5f),
+                      packedColor(palette.text), online ? "Online" : "Offline");
+
+        const float debugWidth = UiScale::Px(80.0f, uiScale);
+        const float leaveWidth = UiScale::Px(92.0f, uiScale);
+        const float gap = UiScale::Px(8.0f, uiScale);
+        const float right = LinearUI::GetWindowPos().x + width - padX;
+        LinearUI::SetCursorScreenPos(
+            LinearVec2(right - leaveWidth - gap - debugWidth, origin.y));
+        if (chrome::button(showDebugGui ? "Hide debug" : "Debug",
+                           LinearVec2(debugWidth, buttonHeight), chrome::Tone::Quiet)) {
+            showDebugGui = !showDebugGui;
         }
         LinearUI::SameLine();
-        if (modernButton(showDebugGui ? "Hide debug" : "Debug", LinearVec2(UiScale::Px(100.0f, uiScale), UiScale::Px(34.0f, uiScale)), linear::ui::theme::secondaryButton())) {
-            showDebugGui = !showDebugGui;
+        if (chrome::button("Leave game", LinearVec2(leaveWidth, buttonHeight),
+                           chrome::Tone::Danger)) {
+            leaveCurrentGame(parts, physicsWorld);
         }
     }
     LinearUI::End();
+    LinearUI::PopStyleVar();
+    LinearUI::PopStyleColor();
 }
 
 void renderPlayerList(float uiScale) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float margin = UiScale::Px(18.0f, uiScale);
-    const float width = std::clamp(display.x * 0.24f, UiScale::Px(230.0f, uiScale), UiScale::Px(340.0f, uiScale));
-    const float height = std::clamp(UiScale::Px(92.0f + playerList.size() * 30.0f, uiScale), UiScale::Px(128.0f, uiScale), display.y * 0.46f);
+    const float margin = UiScale::Px(16.0f, uiScale);
+    const float width = std::clamp(display.x * 0.22f, UiScale::Px(238.0f, uiScale),
+                                   UiScale::Px(320.0f, uiScale));
+    const float rowHeight = UiScale::Px(30.0f, uiScale);
+    const float headerHeight = UiScale::Px(44.0f, uiScale);
+    const float height = std::clamp(
+        headerHeight + rowHeight * static_cast<float>(playerList.size() + 1),
+        UiScale::Px(120.0f, uiScale), display.y * 0.46f);
 
     LinearUI::SetNextWindowPos(LinearVec2(display.x - width - margin, margin), LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(width, height), LinearUICond_Always);
+
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
+    LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding,
+                           LinearVec2(UiScale::Px(16.0f, uiScale), UiScale::Px(8.0f, uiScale)));
     if (LinearUI::Begin("PlayerListHud", nullptr, overlayFlags())) {
-        drawLabel("PLAYERS");
+        LinearDrawList* draw = LinearUI::GetWindowDrawList();
+        chrome::windowPlate(draw, chrome::Edge::Left);
+
         int count = 1;
         for (const auto& player : playerList) {
-            if (player.playerId != myPlayerId) ++count;
+            if (player.playerId != myPlayerId) {
+                ++count;
+            }
         }
-        LinearUI::Text("%d online", count);
-        LinearUI::Separator();
-        // The one number a world keeps for a player (player.Score) sits against
-        // the right edge, so a score that grows from 9 to 10 does not shift the
-        // name beside it or the rows under it.
+        const float contentWidth = LinearUI::GetContentRegionAvail().x;
+        LinearUI::TextUnformatted("Players");
+        const std::string countText = std::to_string(count);
+        const float countWidth = LinearUI::CalcTextSize(countText.c_str()).x;
+        const LinearVec2 headerOrigin = LinearUI::GetCursorScreenPos();
+        draw->AddText(LinearVec2(headerOrigin.x + contentWidth - countWidth,
+                                 headerOrigin.y - LinearUI::GetTextLineHeightWithSpacing()),
+                      packedColor(palette.muted), countText.c_str());
+
+        // The one number a world keeps for a player (player.Score) is drawn twice:
+        // right-aligned as a number, so a score that grows from 9 to 10 does not
+        // shift the column, and as a rail under the name, measured against the
+        // best score here, which is what a scoreboard is actually for.
         const auto scoreOf = [](int playerId) {
             const auto found = playerScores.find(playerId);
             return found == playerScores.end() ? 0 : found->second;
         };
-        const auto row = [](const std::string& name, int score) {
-            const float width = LinearUI::GetContentRegionAvail().x;
-            LinearUI::TextUnformatted(name.c_str());
-            const std::string text = std::to_string(score);
+        int best = 0;
+        for (const auto& player : playerList) {
+            best = std::max(best, scoreOf(player.playerId));
+        }
+        best = std::max(best, scoreOf(myPlayerId));
+
+        struct Row {
+            std::string name;
+            int score = 0;
+            bool me = false;
+        };
+        std::vector<Row> rows;
+        rows.push_back(Row{std::string(myUsername), scoreOf(myPlayerId), true});
+        for (const auto& player : playerList) {
+            if (player.playerId == myPlayerId) continue;
+            const std::string username =
+                PacketProtocol::fixedString(player.username, sizeof(player.username));
+            rows.push_back(Row{username.empty() ? "Player" : username,
+                               scoreOf(player.playerId), false});
+        }
+
+        const float listTop = LinearUI::GetCursorScreenPos().y;
+        draw->AddLine(LinearVec2(LinearUI::GetWindowPos().x + UiScale::Px(4.0f, uiScale),
+                                 listTop - UiScale::Px(6.0f, uiScale)),
+                      LinearVec2(LinearUI::GetWindowPos().x + width,
+                                 listTop - UiScale::Px(6.0f, uiScale)),
+                      packedColor(palette.border), chrome::kOutline);
+
+        for (std::size_t index = 0; index < rows.size(); ++index) {
+            const Row& row = rows[index];
+            const float top = listTop + rowHeight * static_cast<float>(index);
+            const float left = LinearUI::GetWindowPos().x + UiScale::Px(4.0f, uiScale);
+            if (row.me) {
+                draw->AddRectFilled(LinearVec2(left, top + UiScale::Px(2.0f, uiScale)),
+                                    LinearVec2(left + chrome::kEdge,
+                                               top + rowHeight - UiScale::Px(4.0f, uiScale)),
+                                    packedColor(palette.accentStrong));
+            }
+            const float nameX = LinearUI::GetWindowPos().x + UiScale::Px(16.0f, uiScale);
+            const float textY = top + UiScale::Px(2.0f, uiScale);
+            const std::string shown = fitTextToWidth(row.name, contentWidth * 0.72f);
+            draw->AddText(LinearVec2(nameX, textY),
+                          packedColor(row.me ? palette.text : palette.text), shown.c_str());
+
+            const std::string text = std::to_string(row.score);
             const float numberWidth = LinearUI::CalcTextSize(text.c_str()).x;
             // A zero is what every player has until a script says otherwise, so
             // it is left out rather than filling the column with noughts.
-            if (score != 0 && numberWidth < width) {
-                LinearUI::SameLine(width - numberWidth);
-                LinearUI::TextUnformatted(text.c_str());
+            if (row.score != 0) {
+                draw->AddText(
+                    LinearVec2(nameX + contentWidth - UiScale::Px(12.0f, uiScale) - numberWidth,
+                               textY),
+                    packedColor(palette.text), text.c_str());
             }
-        };
-        row(std::string(myUsername) + "  (You)", scoreOf(myPlayerId));
-        for (const auto& player : playerList) {
-            if (player.playerId == myPlayerId) continue;
-            const std::string username = PacketProtocol::fixedString(player.username, sizeof(player.username));
-            row(username.empty() ? "Player" : username, scoreOf(player.playerId));
+            if (best > 0 && row.score > 0) {
+                const float railWidth = contentWidth - UiScale::Px(12.0f, uiScale);
+                chrome::scoreRail(draw,
+                                  LinearVec2(nameX, top + rowHeight - UiScale::Px(8.0f, uiScale)),
+                                  railWidth,
+                                  static_cast<float>(row.score) / static_cast<float>(best));
+            }
         }
+        LinearUI::Dummy(LinearVec2(0.0f, rowHeight * static_cast<float>(rows.size()) +
+                                             UiScale::Px(6.0f, uiScale)));
     }
     LinearUI::End();
+    LinearUI::PopStyleVar();
+    LinearUI::PopStyleColor();
 }
 
 void renderChat(float uiScale) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float margin = UiScale::Px(18.0f, uiScale);
-    const float width = std::clamp(display.x * 0.34f, UiScale::Px(300.0f, uiScale), UiScale::Px(460.0f, uiScale));
-    const float height = std::clamp(display.y * 0.30f, UiScale::Px(210.0f, uiScale), UiScale::Px(320.0f, uiScale));
+    const float margin = UiScale::Px(16.0f, uiScale);
+    const float width = std::clamp(display.x * 0.32f, UiScale::Px(300.0f, uiScale),
+                                   UiScale::Px(420.0f, uiScale));
+    const float height = std::clamp(display.y * 0.28f, UiScale::Px(190.0f, uiScale),
+                                    UiScale::Px(300.0f, uiScale));
 
     // Below the corner menu button, which owns the corner itself.
-    LinearUI::SetNextWindowPos(LinearVec2(margin, margin + UiScale::Px(50.0f, uiScale)),
-                             LinearUICond_Always);
+    LinearUI::SetNextWindowPos(LinearVec2(margin, margin + UiScale::Px(44.0f, uiScale)),
+                               LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(width, height), LinearUICond_Always);
+
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
+    LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding,
+                           LinearVec2(UiScale::Px(16.0f, uiScale), UiScale::Px(8.0f, uiScale)));
     if (LinearUI::Begin("ChatHud", nullptr, overlayFlags())) {
-        drawLabel("CHAT");
-        LinearUI::BeginChild("ChatMessages", LinearVec2(0, -UiScale::Px(44.0f, uiScale)), false);
+        // The accent sits on the edge that faces the view, as on every other
+        // plate, so both side panels carry the same line in the same place.
+        chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::Right);
+        LinearUI::TextUnformatted("Chat");
+        LinearUI::BeginChild("ChatMessages", LinearVec2(0, -UiScale::Px(38.0f, uiScale)), false);
         for (const auto& line : chatLines) {
             if (line.system) {
-                LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::text());
+                LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
+                LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                          LinearUI::GetContentRegionAvail().x);
                 LinearUI::TextWrapped("%s", line.message.c_str());
+                LinearUI::PopTextWrapPos();
                 LinearUI::PopStyleColor();
             } else {
-                LinearUI::TextWrapped("%s: %s", line.username.c_str(), line.message.c_str());
+                // The name carries the accent and the words do not, so a busy
+                // channel is read by speaker first.
+                LinearUI::PushStyleColor(LinearUICol_Text, palette.accentStrong);
+                LinearUI::TextUnformatted(line.username.c_str());
+                LinearUI::PopStyleColor();
+                LinearUI::SameLine(0.0f, UiScale::Px(6.0f, uiScale));
+                LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                          LinearUI::GetContentRegionAvail().x);
+                LinearUI::TextWrapped("%s", line.message.c_str());
+                LinearUI::PopTextWrapPos();
             }
         }
         if (LinearUI::GetScrollY() >= LinearUI::GetScrollMaxY() - 4.0f) {
@@ -923,48 +1268,85 @@ void renderChat(float uiScale) {
         }
         LinearUI::EndChild();
 
-        LinearUI::SetNextItemWidth(-UiScale::Px(72.0f, uiScale));
-        bool enterPressed = LinearUI::InputText("##chatInput", chatInput, sizeof(chatInput), LinearUIInputTextFlags_EnterReturnsTrue);
+        LinearUI::SetNextItemWidth(-UiScale::Px(66.0f, uiScale));
+        bool enterPressed = LinearUI::InputText("##chatInput", chatInput, sizeof(chatInput),
+                                               LinearUIInputTextFlags_EnterReturnsTrue);
         LinearUI::SameLine();
-        if (modernButton("Send", LinearVec2(UiScale::Px(62.0f, uiScale), 0), linear::ui::theme::primaryButton()) || enterPressed) {
+        if (chrome::button("Send", LinearVec2(UiScale::Px(58.0f, uiScale),
+                                              UiScale::Px(26.0f, uiScale)),
+                           chrome::Tone::Quiet) ||
+            enterPressed) {
             sendChatMessage();
         }
     }
     LinearUI::End();
+    LinearUI::PopStyleVar();
+    LinearUI::PopStyleColor();
 }
 
 void renderBottomHud(float uiScale) {
+    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-    const float width = std::min(display.x - UiScale::Px(32.0f, uiScale), UiScale::Px(560.0f, uiScale));
-    const float height = UiScale::Px(138.0f, uiScale);
-    LinearUI::SetNextWindowPos(LinearVec2((display.x - width) * 0.5f, display.y - height - UiScale::Px(18.0f, uiScale)), LinearUICond_Always);
+    const float width = std::min(display.x - UiScale::Px(32.0f, uiScale),
+                                 UiScale::Px(452.0f, uiScale));
+    const float height = UiScale::Px(100.0f, uiScale);
+    LinearUI::SetNextWindowPos(LinearVec2((display.x - width) * 0.5f,
+                                          display.y - height - UiScale::Px(16.0f, uiScale)),
+                               LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(width, height), LinearUICond_Always);
+
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
+    LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding,
+                           LinearVec2(UiScale::Px(16.0f, uiScale), UiScale::Px(8.0f, uiScale)));
     if (LinearUI::Begin("BottomHud", nullptr, overlayFlags())) {
-        const float slotSize = std::min(UiScale::Px(62.0f, uiScale), (width - UiScale::Px(72.0f, uiScale)) / 5.0f);
-        const float startX = (width - (slotSize * 5.0f + UiScale::Px(8.0f, uiScale) * 4.0f)) * 0.5f;
-        LinearUI::SetCursorPosX(startX);
-        for (int i = 0; i < 5; ++i) {
-            LinearUI::PushID(i);
-            modernButton(std::to_string(i + 1).c_str(), LinearVec2(slotSize, slotSize), linear::ui::theme::secondaryButton());
-            LinearUI::PopID();
-            if (i < 4) LinearUI::SameLine();
+        LinearDrawList* draw = LinearUI::GetWindowDrawList();
+        chrome::windowPlate(draw, chrome::Edge::Top);
+
+        const LinearVec2 origin = LinearUI::GetCursorScreenPos();
+        const float slotSize = UiScale::Px(40.0f, uiScale);
+        const float slotGap = UiScale::Px(6.0f, uiScale);
+        for (int slotIndex = 0; slotIndex < 5; ++slotIndex) {
+            chrome::slot(draw,
+                         LinearVec2(origin.x + (slotSize + slotGap) * static_cast<float>(slotIndex),
+                                    origin.y),
+                         slotSize, slotIndex + 1);
         }
 
-        LinearUI::Spacing();
+        // The strip is the one surface that must answer "can I keep going", so the
+        // health sits on it as notches rather than in a panel of its own.
         float health = myCharacter ? myCharacter->health : 100.0f;
         float maxHealth = myCharacter ? myCharacter->maxHealth : 100.0f;
-        const float fraction = maxHealth > 0.0f ? std::clamp(health / maxHealth, 0.0f, 1.0f) : 0.0f;
-        LinearUI::PushStyleColor(LinearUICol_PlotHistogram, fraction > 0.35f ? linear::ui::theme::accent() : linear::ui::theme::error());
-        char label[64];
-        std::snprintf(label, sizeof(label), "Health %.0f / %.0f", health, maxHealth);
-        LinearUI::ProgressBar(fraction, LinearVec2(-1, UiScale::Px(24.0f, uiScale)), label);
-        LinearUI::PopStyleColor();
+        const float fraction =
+            maxHealth > 0.0f ? std::clamp(health / maxHealth, 0.0f, 1.0f) : 0.0f;
+        const float contentWidth = LinearUI::GetContentRegionAvail().x;
+        const float meterY = origin.y + slotSize + UiScale::Px(14.0f, uiScale);
+        const std::string hp = std::to_string(static_cast<int>(health + 0.5f)) + " / " +
+                               std::to_string(static_cast<int>(maxHealth + 0.5f));
+        const float hpWidth = LinearUI::CalcTextSize(hp.c_str()).x;
+        draw->AddText(LinearVec2(origin.x, meterY), packedColor(palette.muted), "Health");
+        draw->AddText(LinearVec2(origin.x + contentWidth - hpWidth, meterY),
+                      packedColor(palette.muted), hp.c_str());
+        chrome::notches(draw,
+                        LinearVec2(origin.x, meterY + UiScale::Px(20.0f, uiScale)),
+                        contentWidth, UiScale::Px(6.0f, uiScale), fraction, fraction <= 0.35f);
 
         if (vehicleDriverId == myPlayerId) {
-            LinearUI::Text("%d km/h", linear::vehicle::speedKmh(vehicleSpeed));
+            const std::string speed = std::to_string(linear::vehicle::speedKmh(vehicleSpeed));
+            const std::string unit = " km/h";
+            const float speedWidth = LinearUI::CalcTextSize(speed.c_str()).x;
+            const float unitWidth = LinearUI::CalcTextSize(unit.c_str()).x;
+            draw->AddText(LinearVec2(origin.x + contentWidth - speedWidth - unitWidth,
+                                     origin.y + UiScale::Px(8.0f, uiScale)),
+                          packedColor(palette.text), speed.c_str());
+            draw->AddText(LinearVec2(origin.x + contentWidth - unitWidth,
+                                     origin.y + UiScale::Px(8.0f, uiScale)),
+                          packedColor(palette.muted), unit.c_str());
         }
+        LinearUI::Dummy(LinearVec2(0.0f, 0.0f));
     }
     LinearUI::End();
+    LinearUI::PopStyleVar();
+    LinearUI::PopStyleColor();
 }
 
 void renderDeathOverlay(float uiScale) {
@@ -983,19 +1365,28 @@ void renderDeathOverlay(float uiScale) {
     LinearUI::PopStyleColor();
     LinearUI::PopStyleVar();
 
-    const float width = std::min(UiScale::Px(380.0f, uiScale), display.x - UiScale::Px(40.0f, uiScale));
+    const float width = std::min(UiScale::Px(320.0f, uiScale), display.x - UiScale::Px(40.0f, uiScale));
+    const float height = UiScale::Px(64.0f, uiScale);
     LinearUI::SetNextWindowPos(LinearVec2((display.x - width) * 0.5f,
-                                  display.y * 0.5f - UiScale::Px(48.0f, uiScale)),
-                            LinearUICond_Always);
-    LinearUI::SetNextWindowSize(LinearVec2(width, UiScale::Px(104.0f, uiScale)), LinearUICond_Always);
+                                          display.y * 0.5f - height * 0.5f),
+                               LinearUICond_Always);
+    LinearUI::SetNextWindowSize(LinearVec2(width, height), LinearUICond_Always);
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
+    LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding,
+                           LinearVec2(UiScale::Px(16.0f, uiScale), UiScale::Px(8.0f, uiScale)));
     if (LinearUI::Begin("DeathNotice", nullptr, overlayFlags())) {
+        chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::Top);
         LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::error());
         LinearUI::TextUnformatted("You died");
         LinearUI::PopStyleColor();
         const int seconds = std::max(1, static_cast<int>(respawnCountdown + 0.999f));
-        LinearUI::Text("Respawning at the spawn point in %d...", seconds);
+        LinearUI::PushStyleColor(LinearUICol_Text, linear::ui::theme::muted());
+        LinearUI::Text("Back at the spawn point in %d", seconds);
+        LinearUI::PopStyleColor();
     }
     LinearUI::End();
+    LinearUI::PopStyleVar();
+    LinearUI::PopStyleColor();
 }
 
 // The Esc key and the button in the corner open the same menu, so both come
@@ -1010,43 +1401,43 @@ void openEscapeMenu() {
 // Where a game puts its menu: a square in the top-left corner, so a player who
 // never learned the Esc key still finds it. Chat sits below it rather than under.
 void renderMenuButton(float uiScale) {
-    const float margin = UiScale::Px(18.0f, uiScale);
+    const float margin = UiScale::Px(16.0f, uiScale);
     const float size = UiScale::Px(40.0f, uiScale);
     LinearUI::SetNextWindowPos(LinearVec2(margin, margin), LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(size, size), LinearUICond_Always);
     LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding, LinearVec2(0.0f, 0.0f));
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
     if (LinearUI::Begin("MenuButtonHud", nullptr, overlayFlags())) {
-        if (menuIconButton(MENU_ICON_MENU, "Menu (Esc)", size, uiScale)) {
+        if (menuIconButton(MENU_ICON_MENU, "Menu (Esc)", size)) {
             openEscapeMenu();
         }
     }
     LinearUI::End();
+    LinearUI::PopStyleColor();
     LinearUI::PopStyleVar();
 }
 
 // The first screen: the window is up and the saved sign-in is being checked, so
 // the client says what it is doing instead of showing an empty frame.
 void renderLoadingScreen(float uiScale) {
-    const linear::ui::theme::Colors& palette = linear::ui::theme::colors();
     const LinearVec2 display = LinearUI::GetIO().DisplaySize;
     const float panelWidth =
-        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(430.0f, uiScale));
-    const float panelHeight = UiScale::Px(170.0f, uiScale);
-    LinearUI::SetNextWindowPos(
-        LinearVec2((display.x - panelWidth) * 0.5f, (display.y - panelHeight) * 0.5f),
-        LinearUICond_Always);
+        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(400.0f, uiScale));
+    const float panelHeight = UiScale::Px(140.0f, uiScale);
+    LinearUI::SetNextWindowPos(LinearVec2((display.x - panelWidth) * 0.5f,
+                                          (display.y - panelHeight) * 0.5f),
+                               LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(panelWidth, panelHeight), LinearUICond_Always);
 
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
     if (LinearUI::Begin("LoadingScreen", nullptr, overlayFlags())) {
-        drawLabel("LINEAR");
-        LinearUI::TextUnformatted("Loading");
-        LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
-        LinearUI::TextWrapped("Checking the saved sign-in with the website, then opening the "
-                            "menu. A webserver that is not running only means signing in "
-                            "again.");
-        LinearUI::PopStyleColor();
+        chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::None);
+        LinearUI::TextUnformatted("Opening Linear");
+        note("Checking the saved sign-in with the website, then opening the menu. A site that "
+             "is not running only means signing in again.");
     }
     LinearUI::End();
+    LinearUI::PopStyleColor();
 }
 
 void renderGameHud(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float uiScale) {
@@ -1066,15 +1457,32 @@ void renderGameHud(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float ui
         vehiclePartIndex >= 0 && vehiclePartIndex < static_cast<int>(parts.size()) &&
         linear::vehicle::canEnter(parts[vehiclePartIndex].position, myCharacter->getPosition())) {
         const LinearVec2 display = LinearUI::GetIO().DisplaySize;
-        const float width = UiScale::Px(240.0f, uiScale);
+        const float width = UiScale::Px(148.0f, uiScale);
+        const float height = UiScale::Px(38.0f, uiScale);
         LinearUI::SetNextWindowPos(LinearVec2((display.x - width) * 0.5f,
-                                      display.y - UiScale::Px(188.0f, uiScale)),
-                                LinearUICond_Always);
-        LinearUI::SetNextWindowSize(LinearVec2(width, UiScale::Px(50.0f, uiScale)), LinearUICond_Always);
+                                              display.y - height - UiScale::Px(122.0f, uiScale)),
+                                   LinearUICond_Always);
+        LinearUI::SetNextWindowSize(LinearVec2(width, height), LinearUICond_Always);
+        LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
+        LinearUI::PushStyleVar(LinearUIStyleVar_WindowPadding,
+                               LinearVec2(UiScale::Px(14.0f, uiScale), UiScale::Px(8.0f, uiScale)));
         if (LinearUI::Begin("VehiclePrompt", nullptr, overlayFlags())) {
-            LinearUI::TextUnformatted("Press E to drive");
+            LinearDrawList* draw = LinearUI::GetWindowDrawList();
+            chrome::windowPlate(draw, chrome::Edge::None);
+            const LinearVec2 origin = LinearUI::GetCursorScreenPos();
+            const float cap = UiScale::Px(22.0f, uiScale);
+            chrome::keycap(draw, LinearVec2(origin.x, origin.y - UiScale::Px(4.0f, uiScale)), cap,
+                           "E");
+            const LinearVec2 textSize = LinearUI::CalcTextSize("Drive");
+            draw->AddText(LinearVec2(origin.x + cap + UiScale::Px(10.0f, uiScale),
+                                     origin.y + (cap - textSize.y) * 0.5f -
+                                         UiScale::Px(4.0f, uiScale)),
+                          packedColor(linear::ui::theme::text()), "Drive");
+            LinearUI::Dummy(LinearVec2(0.0f, 0.0f));
         }
         LinearUI::End();
+        LinearUI::PopStyleVar();
+        LinearUI::PopStyleColor();
     }
     // Drawn last: while dead the server holds the character still, so the player
     // needs to know why the controls stopped responding.
@@ -1153,26 +1561,33 @@ void renderEscapeMenu(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float
     LinearUI::PopStyleVar();
 
     const float panelWidth =
-        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(660.0f, uiScale));
+        std::min(display.x - UiScale::Px(40.0f, uiScale), UiScale::Px(680.0f, uiScale));
     const float panelHeight =
-        std::min(display.y - UiScale::Px(40.0f, uiScale), UiScale::Px(548.0f, uiScale));
+        std::min(display.y - UiScale::Px(40.0f, uiScale), UiScale::Px(520.0f, uiScale));
     LinearUI::SetNextWindowPos(
         LinearVec2((display.x - panelWidth) * 0.5f, (display.y - panelHeight) * 0.5f),
         LinearUICond_Always);
     LinearUI::SetNextWindowSize(LinearVec2(panelWidth, panelHeight), LinearUICond_Always);
 
+    LinearUI::PushStyleColor(LinearUICol_WindowBg, chrome::plateFill());
     if (!LinearUI::Begin("EscapeMenu", nullptr, overlayFlags())) {
         LinearUI::End();
+        LinearUI::PopStyleColor();
         return;
     }
+    chrome::windowPlate(LinearUI::GetWindowDrawList(), chrome::Edge::None);
 
-    // The strip is the menu's navigation. It is drawn rather than built from tab
-    // items because each page has a mark beside its name, and the open page is
-    // marked with a bar across its whole tab, which a tab item cannot give.
-    const float stripHeight = UiScale::Px(48.0f, uiScale);
-    const float stripWidth = LinearUI::GetContentRegionAvail().x;
-    const LinearVec2 stripOrigin = LinearUI::GetCursorScreenPos();
+    // The pages stack in a rail down the left side, the way a tool's palette does:
+    // the page names are a list to be scanned, not a bar to be read across, and a
+    // rail leaves the width under it for the list itself.
+    const float footerHeight = UiScale::Px(46.0f, uiScale);
+    const float bodyHeight = LinearUI::GetContentRegionAvail().y - footerHeight;
+    const float railWidth = UiScale::Px(148.0f, uiScale);
+    const float railItemHeight = UiScale::Px(38.0f, uiScale);
 
+    const LinearVec2 railOrigin = LinearUI::GetCursorScreenPos();
+    LinearUI::BeginChild("EscapeRail", LinearVec2(railWidth, bodyHeight), false);
+    LinearUI::PushStyleVar(LinearUIStyleVar_ItemSpacing, LinearVec2(0.0f, 0.0f));
     struct TabSpec {
         const char* label;
         EscapeMenuTab tab;
@@ -1184,57 +1599,28 @@ void renderEscapeMenu(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float
         {"Report", ESCAPE_TAB_REPORT, MENU_ICON_REPORT},
         {"Help", ESCAPE_TAB_HELP, MENU_ICON_HELP},
     };
-    const int tabCount = static_cast<int>(sizeof(tabs) / sizeof(tabs[0]));
-    const float tabWidth = stripWidth / static_cast<float>(tabCount);
-    for (int index = 0; index < tabCount; ++index) {
-        if (index > 0) LinearUI::SameLine(0.0f, 0.0f);
-        if (escapeTabButton(tabs[index].label, tabs[index].tab, tabs[index].icon, tabWidth,
-                            stripHeight, uiScale)) {
-            if (escapeMenuTab != tabs[index].tab) menuStatus.clear();
-            escapeMenuTab = tabs[index].tab;
+    for (const TabSpec& spec : tabs) {
+        if (railItem(spec.label, spec.tab, spec.icon, railWidth, railItemHeight, uiScale)) {
+            if (escapeMenuTab != spec.tab) menuStatus.clear();
+            escapeMenuTab = spec.tab;
         }
     }
+    LinearUI::PopStyleVar();
+    LinearUI::EndChild();
+    // The rail's own edge is the line the page starts from, drawn in the parent
+    // so a page that scrolls cannot take it with it.
+    LinearUI::GetWindowDrawList()->AddLine(
+        LinearVec2(railOrigin.x + railWidth, railOrigin.y),
+        LinearVec2(railOrigin.x + railWidth, railOrigin.y + bodyHeight),
+        packedColor(palette.border), chrome::kOutline);
 
-    // The hairline under the strip belongs to the window, not to the page, so it
-    // runs edge to edge behind the mark that says which page is open.
-    const LinearVec2 windowPos = LinearUI::GetWindowPos();
-    const LinearVec2 windowSize = LinearUI::GetWindowSize();
-    const float stripBottom = stripOrigin.y + stripHeight;
-    LinearUI::GetWindowDrawList()->AddLine(LinearVec2(windowPos.x, stripBottom),
-                                         LinearVec2(windowPos.x + windowSize.x, stripBottom),
-                                         packedColor(palette.border), 1.0f);
-    LinearUI::SetCursorScreenPos(
-        LinearVec2(stripOrigin.x, stripBottom + UiScale::Px(16.0f, uiScale)));
+    LinearUI::SameLine();
+    LinearUI::BeginChild("EscapePage", LinearVec2(0, bodyHeight), false);
 
-    const float footerHeight = UiScale::Px(56.0f, uiScale);
     if (escapeMenuTab == ESCAPE_TAB_PEOPLE) {
-        const float inviteHeight = UiScale::Px(48.0f, uiScale);
-        const float inviteWidth = LinearUI::GetContentRegionAvail().x;
-        const LinearVec2 inviteOrigin = LinearUI::GetCursorScreenPos();
-        LinearUI::PushID("invite");
-        const bool pressed =
-            LinearUI::InvisibleButton("##invite", LinearVec2(inviteWidth, inviteHeight));
-        const bool hovered = LinearUI::IsItemHovered();
-        LinearUI::PopID();
-
-        LinearDrawList* draw = LinearUI::GetWindowDrawList();
-        const float rounding = UiScale::Px(10.0f, uiScale);
-        draw->AddRectFilled(
-            inviteOrigin,
-            LinearVec2(inviteOrigin.x + inviteWidth, inviteOrigin.y + inviteHeight),
-            packedColor(hovered ? palette.frameHovered : palette.frame), rounding);
-        const float iconSize = UiScale::Px(20.0f, uiScale);
-        drawMenuIcon(draw, MENU_ICON_PEOPLE,
-                     LinearVec2(inviteOrigin.x + UiScale::Px(16.0f, uiScale) + iconSize * 0.5f,
-                              inviteOrigin.y + inviteHeight * 0.5f),
-                     iconSize, packedColor(palette.text));
-        const char* inviteLabel = "Invite friends to join";
-        const LinearVec2 inviteTextSize = LinearUI::CalcTextSize(inviteLabel);
-        draw->AddText(LinearVec2(inviteOrigin.x + UiScale::Px(16.0f, uiScale) + iconSize +
-                                   UiScale::Px(12.0f, uiScale),
-                               inviteOrigin.y + (inviteHeight - inviteTextSize.y) * 0.5f),
-                      packedColor(palette.text), inviteLabel);
-        if (pressed) {
+        const float inviteHeight = UiScale::Px(40.0f, uiScale);
+        if (chrome::button("Copy invite link", LinearVec2(-1, inviteHeight),
+                           chrome::Tone::Quiet)) {
             // The game's page is the invitation: opening it starts a server and
             // hands the friend a client, so there is nothing else to send.
             const std::string link =
@@ -1246,53 +1632,43 @@ void renderEscapeMenu(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float
                 setMenuStatus("Invite link copied: " + link);
             }
         }
+        LinearUI::Spacing();
+        statusLine();
 
-        if (!menuStatus.empty()) {
-            LinearUI::PushStyleColor(LinearUICol_Text,
-                                   menuStatusIsError ? palette.error : palette.muted);
-            LinearUI::TextWrapped("%s", menuStatus.c_str());
-            LinearUI::PopStyleColor();
-        }
-
-        LinearUI::BeginChild("EscapePeople", LinearVec2(0, -footerHeight), false);
+        LinearUI::BeginChild("EscapePeople", LinearVec2(0, 0), false);
         drawPeopleRows(uiScale);
         LinearUI::EndChild();
     } else if (escapeMenuTab == ESCAPE_TAB_SETTINGS) {
-        LinearUI::BeginChild("EscapeSettings", LinearVec2(0, -footerHeight), false);
-
-        drawLabel("CONTROLS");
+        LinearUI::TextUnformatted("Controls");
         bool shiftLockValue = shiftLockEnabled;
         if (LinearUI::Checkbox("Shift lock", &shiftLockValue)) {
             setShiftLockEnabled(shiftLockValue);
         }
-        LinearUI::TextWrapped(
-            "Locks the mouse to the centre and keeps the character facing the camera.");
+        note("Locks the mouse to the centre and keeps the character facing the camera.");
 
-        drawLabel("MOUSE SENSITIVITY");
+        LinearUI::Spacing();
+        LinearUI::TextUnformatted("Mouse");
         LinearUI::SetNextItemWidth(-1.0f);
-        LinearUI::SliderFloat("##mouseSensitivity", &camera.MouseSensitivity, 0.02f, 0.50f, "%.2f");
+        LinearUI::SliderFloat("##mouseSensitivity", &camera.MouseSensitivity, 0.02f, 0.50f,
+                              "Sensitivity %.2f");
         LinearUI::Checkbox("Invert mouse Y", &invertMouseY);
 
-        drawLabel("FIELD OF VIEW");
         LinearUI::SetNextItemWidth(-1.0f);
-        LinearUI::SliderFloat("##fieldOfView", &camera.Zoom, 30.0f, 90.0f, "%.0f");
+        LinearUI::SliderFloat("##fieldOfView", &camera.Zoom, 30.0f, 90.0f, "Field of view %.0f");
 
-        LinearUI::Separator();
-        drawLabel("INTERFACE");
+        LinearUI::Spacing();
+        LinearUI::TextUnformatted("Interface");
         LinearUI::Checkbox("Show chat", &showChatHud);
         LinearUI::Checkbox("Show player list", &showPlayerListHud);
         LinearUI::Checkbox("Debug overlay", &showDebugGui);
 
-        LinearUI::Separator();
-        if (modernButton("Reset to defaults", LinearVec2(-1, UiScale::Px(38.0f, uiScale)),
-                         linear::ui::theme::secondaryButton())) {
+        LinearUI::Spacing();
+        if (chrome::button("Reset to defaults", LinearVec2(-1, UiScale::Px(34.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             resetClientSettings();
         }
-        LinearUI::EndChild();
     } else if (escapeMenuTab == ESCAPE_TAB_REPORT) {
-        LinearUI::BeginChild("EscapeReport", LinearVec2(0, -footerHeight), false);
-
-        drawLabel("WHAT TO REPORT");
+        LinearUI::TextUnformatted("What to report");
         if (LinearUI::RadioButton("This game", reportTargetKind == 0)) {
             setReportTarget(std::string());
         }
@@ -1307,111 +1683,116 @@ void renderEscapeMenu(std::deque<Part>& parts, PhysicsWorld& physicsWorld, float
                                   sizeof(reportTargetInput))) {
                 reportTargetName = reportTargetInput;
             }
-            LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
-            LinearUI::TextWrapped("The account name, spelled the way the site has it. Reporting "
-                                "a player from the People list fills this in for you.");
-            LinearUI::PopStyleColor();
+            note("The account name, spelled the way the site has it. Reporting a player from "
+                 "the People page fills this in for you.");
         } else if (launchGameId > 0) {
+            LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
             LinearUI::Text("Game %d", launchGameId);
+            LinearUI::PopStyleColor();
         } else {
+            LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
             LinearUI::TextUnformatted("This session");
+            LinearUI::PopStyleColor();
         }
 
         LinearUI::Spacing();
-        drawLabel("WHY");
+        LinearUI::TextUnformatted("What happened");
         LinearUI::InputTextMultiline("##reportReason", reportReason, sizeof(reportReason),
-                                   LinearVec2(-1, UiScale::Px(108.0f, uiScale)));
-        LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
-        LinearUI::TextWrapped(
-            "A moderator reads every report. Say what happened and where, in a sentence or two.");
-        LinearUI::PopStyleColor();
+                                   LinearVec2(-1, UiScale::Px(96.0f, uiScale)));
+        note("A moderator reads every report. Say what happened and where, in a sentence or "
+             "two.");
 
         const bool signedIn = std::strlen(authToken) > 0;
         const bool ready = signedIn && std::strlen(reportReason) >= 3 &&
                            (reportTargetKind != 1 || std::strlen(reportTargetInput) > 0);
         if (!ready) LinearUI::BeginDisabled();
-        if (modernButton("Send report", LinearVec2(-1, UiScale::Px(40.0f, uiScale)),
-                         linear::ui::theme::primaryButton())) {
+        if (chrome::button("Send report", LinearVec2(-1, UiScale::Px(36.0f, uiScale)),
+                           chrome::Tone::Primary)) {
             sendReport();
         }
         if (!ready) LinearUI::EndDisabled();
         if (!signedIn) {
             LinearUI::PushStyleColor(LinearUICol_Text, palette.warning);
-            LinearUI::TextWrapped("Sign in to send a report: the site has to know who reported it.");
+            LinearUI::PushTextWrapPos(LinearUI::GetCursorPosX() +
+                                      LinearUI::GetContentRegionAvail().x);
+            LinearUI::TextWrapped("Sign in to send a report: the site has to know who reported "
+                                  "it.");
+            LinearUI::PopTextWrapPos();
             LinearUI::PopStyleColor();
         }
-        if (!menuStatus.empty()) {
-            LinearUI::PushStyleColor(LinearUICol_Text,
-                                   menuStatusIsError ? palette.error : palette.muted);
-            LinearUI::TextWrapped("%s", menuStatus.c_str());
-            LinearUI::PopStyleColor();
-        }
-        LinearUI::EndChild();
+        statusLine();
     } else {
-        LinearUI::BeginChild("EscapeHelp", LinearVec2(0, -footerHeight), false);
+        LinearUI::TextUnformatted("Keys");
+        // Two columns of words rather than two blocks of text: the key and what it
+        // does have to line up, or the eye reads it as prose.
+        const char* keys[][2] = {
+            {"W A S D", "move"},
+            {"Space", "jump"},
+            {"Shift", "sprint, or lock the camera with shift lock on"},
+            {"E", "get into or out of a car"},
+            {"F3", "debug overlay"},
+            {"Esc", "this menu, and back to the game"},
+        };
+        for (const auto& entry : keys) {
+            LinearUI::TextUnformatted(entry[0]);
+            LinearUI::SameLine(UiScale::Px(96.0f, uiScale));
+            LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
+            LinearUI::TextUnformatted(entry[1]);
+            LinearUI::PopStyleColor();
+        }
 
-        drawLabel("KEYS");
-        LinearUI::TextUnformatted("W A S D   move");
-        LinearUI::TextUnformatted("Space   jump");
-        LinearUI::TextUnformatted("Shift   sprint, or lock the camera with shift lock on");
-        LinearUI::TextUnformatted("E   get into or out of a car");
-        LinearUI::TextUnformatted("F3   debug overlay");
-        LinearUI::TextUnformatted("Esc   this menu, and back to the game");
-
-        LinearUI::Separator();
-        drawLabel("THE SITE");
-        LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
-        LinearUI::TextWrapped("Your profile, your friends and every published game live on the "
-                            "website, and the buttons in this menu ask that site to do the work.");
-        LinearUI::PopStyleColor();
         LinearUI::Spacing();
-        if (modernButton("Open the website", LinearVec2(-1, UiScale::Px(34.0f, uiScale)),
-                         linear::ui::theme::secondaryButton())) {
+        LinearUI::TextUnformatted("The site");
+        note("Your profile, your friends and every published game live on the website, and the "
+             "buttons in this menu ask that site to do the work.");
+        if (chrome::button("Open the website", LinearVec2(-1, UiScale::Px(32.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             Auth::openBrowser(automaticWebServerUrl() + "/games");
         }
-        if (modernButton("Open my profile", LinearVec2(-1, UiScale::Px(34.0f, uiScale)),
-                         linear::ui::theme::secondaryButton())) {
+        if (chrome::button("Open my profile", LinearVec2(-1, UiScale::Px(32.0f, uiScale)),
+                           chrome::Tone::Quiet)) {
             // The bare page is the signed-in account's own profile; the site
             // rewrites the address to the one with the id once it has loaded.
             Auth::openBrowser(automaticWebServerUrl() + "/profile");
         }
-        LinearUI::EndChild();
     }
+    LinearUI::EndChild();
 
-    LinearUI::Separator();
     std::string sessionLine =
         launchGameId > 0
-            ? "Game " + std::to_string(launchGameId) +
-                  (currentState == ONLINE ? " - online session" : " - offline session")
+            ? "Game " + std::to_string(launchGameId) + (currentState == ONLINE ? ", online"
+                                                                             : ", offline")
             : std::string(currentState == ONLINE ? "Online session" : "Offline session");
-    sessionLine += " - Esc resumes";
     LinearUI::PushStyleColor(LinearUICol_Text, palette.muted);
-    LinearUI::Text("%s", sessionLine.c_str());
+    LinearUI::TextUnformatted(sessionLine.c_str());
     LinearUI::PopStyleColor();
     LinearUI::SameLine();
 
     // The two actions that must stay one click away sit at the right edge, so the
-    // eye finds them in the same place on every page.
-    const float buttonHeight = UiScale::Px(32.0f, uiScale);
-    const float resumeWidth = UiScale::Px(104.0f, uiScale);
-    const float leaveWidth = UiScale::Px(116.0f, uiScale);
-    const float buttonGap = UiScale::Px(10.0f, uiScale);
+    // eye finds them in the same place on every page. Resume is the one filled
+    // button in the menu; leaving is outlined in the error ink, because it is the
+    // action that ends the session and not the one the eye should land on first.
+    const float buttonHeight = UiScale::Px(30.0f, uiScale);
+    const float resumeWidth = UiScale::Px(96.0f, uiScale);
+    const float leaveWidth = UiScale::Px(104.0f, uiScale);
+    const float buttonGap = UiScale::Px(8.0f, uiScale);
     const float available = LinearUI::GetContentRegionAvail().x;
     const float needed = resumeWidth + buttonGap + leaveWidth;
     if (available > needed) {
         LinearUI::SetCursorPosX(LinearUI::GetCursorPosX() + available - needed);
     }
-    if (modernButton("Resume", LinearVec2(resumeWidth, buttonHeight),
-                     linear::ui::theme::primaryButton())) {
+    if (chrome::button("Resume", LinearVec2(resumeWidth, buttonHeight), chrome::Tone::Primary)) {
         closeEscapeMenu();
     }
     LinearUI::SameLine();
-    if (modernButton("Leave game", LinearVec2(leaveWidth, buttonHeight),
-                     linear::ui::theme::dangerButton())) {
+    if (chrome::button("Leave game", LinearVec2(leaveWidth, buttonHeight),
+                       chrome::Tone::Danger)) {
         LinearUI::End();
+        LinearUI::PopStyleColor();
         leaveCurrentGame(parts, physicsWorld);
         return;
     }
 
     LinearUI::End();
+    LinearUI::PopStyleColor();
 }

@@ -154,7 +154,12 @@ fresh checkout and the packaging step working without one.
 
 Every window this project opens — the installer and updater, the server console, Studio, LinearCode and
 the client's menus — takes its palette and spacing from `include/UiTheme.h`, so they read as one
-program rather than five. There are two palettes, a dark one and a light one built on the same mint
+program rather than five. The client draws that palette in its own language: square plates with a
+hairline outline and at most one accent edge each, no rounding and no shadows, so the only soft
+thing on screen is the world behind them; the mint is spent on those edges and on the score rail
+instead of on fills, health is ten notches rather than a bar with a number written inside it, and
+the labels are sentence case at one size, because a tracked capital above every heading is a label
+that says nothing. There are two palettes, a dark one and a light one built on the same mint
 accent, and a single settings file chooses between them for every window:
 
 ```ini
@@ -1384,8 +1389,11 @@ each; `PlayerRemoving` fires for a leave, and the player it hands over still rea
 its score.
 
 `player.Score` is the one number the world keeps for a player. A script writes it, the server stores
-it and sends the new value to every client, and the player list draws it against the right edge of
-that player's row: a scoreboard is a script, with no HUD code. It is a whole number between
+it and sends the new value to every client, and the player list draws it twice: right-aligned as a
+number, so a score that grows from 9 to 10 does not shift the column, and as a rail under the
+player's name measured against the best score in the session, because a column of numbers has to be
+read to say who is ahead and a length does not. A scoreboard is a script, with no HUD code. It is a
+whole number between
 -1000000 and 1000000, and a client never reports one - a score a client could set is a player who
 always wins.
 
@@ -1471,16 +1479,18 @@ to the world file and passed to the server with `--script`.
 | `Esc` | In-game menu: the People, Settings, Report and Help tabs, plus Resume and Leave game; `Esc` again resumes |
 | `F3` | Toggle the debug overlay |
 
-The in-game menu is a tabbed panel. **People** lists everyone in the session with their avatar
-colours, the handle the account is found by, and a mark each to open that profile on the site,
-report them or block them, with **Add Friend** asking the website for the friendship the same
-way its own pages do. Its first row copies a link to the game's page, which is how a friend
-joins. **Settings** holds the controls and the interface switches, **Report** sends the reason a
-player or the game was reported — it can name the account itself, not only the target a row's
-flag filled in — and **Help** lists the keys. The bar under the strip marks the open page, and
-Resume and Leave game stay at the bottom of every page. The same panel opens from the menu button
-in the top-left corner of the in-game HUD, for a player who does not know the `Esc` key; the chat
-window sits below that button.
+The in-game menu stacks its pages down the left edge — People, Settings, Report, Help — and marks
+the open one with a bar at the rail's edge rather than a strip across the top, so a page keeps the
+whole width of the panel and the names read as a list to be scanned. **People** lists everyone in
+the session with their avatar colours, the handle the account is found by, and a mark each to open
+that profile on the site, report them or block them, with **Add friend** asking the website for the
+friendship the same way its own pages do. **Copy invite link** above the list copies the game's
+page, which is how a friend joins. **Settings** holds the controls and the interface switches,
+**Report** sends the reason a player or the game was reported — it can name the account itself, not
+only the target a row's flag filled in — and **Help** lists the keys in two columns. Resume and
+Leave game stay at the bottom of every page. The same panel opens from the menu button in the
+top-left corner of the in-game HUD, for a player who does not know the `Esc` key; the chat window
+sits below that button.
 
 The client opens on a loading screen rather than an empty frame. A saved sign-in is checked
 against the website once that panel is on screen, and the answer decides which screen comes next:
